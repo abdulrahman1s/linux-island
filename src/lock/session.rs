@@ -7,6 +7,7 @@ use super::auth::{self, Try};
 use super::background::{self, Background};
 use super::events::{Ear, Events, News, Said, Show};
 use super::keyboard::{Keyboard, Stroke};
+use super::power::{Choice, Took};
 use super::prompt::{Do, Prompt};
 use super::view::{self, Hit, Painter, Pointer, View};
 use super::{LOCKED, Options, feed};
@@ -90,6 +91,7 @@ enum Event {
     Media(Option<mpris::Track>),
     Widgets(Vec<view::Widget>),
     News(News),
+    PowerRefused(Choice, zbus::Error),
 }
 
 /// What draws. Memory always works.
@@ -389,6 +391,10 @@ impl Locker {
             }
             Event::Widgets(w) => self.view.set_widgets(w),
             Event::News(news) => self.news(news, now),
+            Event::PowerRefused(choice, why) => {
+                eprintln!("{choice:?} was refused: {why}");
+                self.prompt.power_refused(now);
+            }
         }
         self.redraw();
     }
@@ -468,11 +474,30 @@ impl Locker {
         }
     }
 
-    fn stroke(&mut self, stroke: Option<&Stroke>) {
+    /// The screen stays locked meanwhile, and after it.
+    fn power(&self, choice: Choice) {
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = choice.carry_out() {
+                let _ = sender.send(Event::PowerRefused(choice, e));
+            }
+        });
+    }
+
+    /// `held`: the key repeats.
+    fn stroke(&mut self, stroke: Option<&Stroke>, held: bool) {
         let Some(s) = stroke else { return };
         let now = self.now();
         if self.finger_later.take_if(|t| *t <= now).is_some() {
             self.watch_finger();
+        }
+        match self.view.power.key(s.key, held, now) {
+            Took::Nothing => {}
+            Took::Key => return self.redraw(),
+            Took::Chosen(choice) => {
+                self.power(choice);
+                return self.redraw();
+            }
         }
         match self.prompt.key(s.key, s.bytes(), now) {
             Do::Nothing => {}
@@ -506,7 +531,7 @@ impl Locker {
             .insert_source(Timer::from_duration(wait), |_, (), locker| {
                 match locker.keyboard.repeat() {
                     Some((stroke, gap)) => {
-                        locker.stroke(stroke.as_ref());
+                        locker.stroke(stroke.as_ref(), true);
                         TimeoutAction::ToDuration(gap)
                     }
                     None => {
@@ -793,10 +818,22 @@ impl PointerHandler for Locker {
                 _ => continue,
             };
             let now = self.now();
+            let hovered = self.view.power.hovered;
             match self.view.pointer(&what, e.position, size, now) {
                 Some(Hit::Layout) => self.keyboard.next_layout(),
                 Some(Hit::Media(action)) => self.act(action, now),
-                // Only the player has something under the pointer.
+                Some(Hit::Password) => {
+                    self.view.power.disarm();
+                    self.view.power.selected = None;
+                    self.prompt.activate(now);
+                }
+                Some(Hit::Power(choice)) => {
+                    if let Some(choice) = self.view.power.press(choice, now) {
+                        self.power(choice);
+                    }
+                }
+                None if self.view.power.hovered != hovered => {}
+                // Only the player has something else under the pointer.
                 None if self.player.media().is_none() => continue,
                 None => {}
             }
@@ -897,9 +934,10 @@ impl Dispatch2<WlKeyboard, Locker> for Keys {
                 WEnum::Value(KeyState::Released) => locker.keyboard.release(key),
                 // Pressed, or repeated by the compositor itself.
                 _ => {
+                    let held = matches!(state, WEnum::Value(KeyState::Repeated));
                     let (stroke, again) = locker.keyboard.press(key);
                     locker.repeat_after(again);
-                    locker.stroke(stroke.as_ref());
+                    locker.stroke(stroke.as_ref(), held);
                 }
             },
             wl_keyboard::Event::Leave { .. } => locker.keyboard.release_all(),

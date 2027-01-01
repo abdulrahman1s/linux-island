@@ -8,6 +8,7 @@
 use super::Options;
 use super::background::Background;
 use super::keyboard::Keyboard;
+use super::power::{Buttons, Choice};
 use super::prompt::{Notice, Prompt};
 use crate::config::{Config, Speed};
 use crate::draw::{
@@ -213,6 +214,11 @@ mod motion {
     /// What macOS draws. E
     pub const FIELD: Spring = Spring::smooth(0.25);
     pub const SHAKE: f64 = 0.5;
+    /// A button gets brighter.
+    pub const LIGHT: Spring = Spring::smooth(0.2);
+    /// The line in the field is there as long as it is not. After some time it stays.
+    pub const BLINK: f64 = 0.53;
+    pub const BLINKS: f64 = 19. * BLINK;
     /// All but the notch and the picture goes first when it opens.
     pub const FADE: f64 = 0.15;
     /// From the right password to the open session: as long as the lock takes to open.
@@ -233,6 +239,9 @@ pub enum Hit {
     /// The name of the keyboard layout.
     Layout,
     Media(Action),
+    /// The user or the field.
+    Password,
+    Power(Choice),
 }
 
 pub enum Pointer {
@@ -299,11 +308,18 @@ pub struct View {
     notice: Option<Notice>,
     shakes: u32,
     shake_at: f64,
+    /// The field waits for keys, since then.
+    active: Option<f64>,
+    pub power: Buttons,
 
     locked: Animated,
     shackle: Animated,
     card: Animated,
     field: Animated,
+    /// Of each button, and of the name beside them, which stays while it leaves.
+    lights: [Animated; 3],
+    label: Animated,
+    labelled: String,
     opened_at: Option<f64>,
 }
 
@@ -348,10 +364,15 @@ impl View {
             notice: None,
             shakes: 0,
             shake_at: f64::MIN,
+            active: None,
+            power: Buttons::default(),
             locked: Animated::new(0.),
             shackle: Animated::new(0.),
             card: Animated::new(0.),
             field: Animated::new(0.),
+            lights: [0.; 3].map(Animated::new),
+            label: Animated::new(0.),
+            labelled: String::new(),
             opened_at: None,
         };
         if c.enable_lock_screen {
@@ -507,10 +528,27 @@ impl View {
             self.hud.map(|(_, t)| t),
             self.lock_at,
             self.events.next_event(),
+            self.power.next_event(),
+            self.next_blink(),
         ]
         .into_iter()
         .flatten()
         .min_by(f64::total_cmp)
+    }
+
+    /// Which part of the blinking it is in.
+    fn blink(&self) -> Option<f64> {
+        let t = self.now - self.active?;
+        // So that the time of the next one is never in this one.
+        (t < motion::BLINKS - 1e-6).then(|| ((t + 1e-6) / motion::BLINK).floor().max(0.))
+    }
+
+    fn next_blink(&self) -> Option<f64> {
+        Some(self.active? + (self.blink()? + 1.) * motion::BLINK)
+    }
+
+    fn caret(&self) -> bool {
+        self.active.is_some() && !self.checks && self.blink().is_none_or(|n| n % 2. == 0.)
     }
 
     /// Takes over what changed with the keys.
@@ -525,8 +563,26 @@ impl View {
             self.shakes = prompt.shakes;
             self.shake_at = now;
         }
-        let typed = self.letters > 0 || self.checks;
+        self.active = prompt.active().filter(|_| self.power.selected.is_none());
+        let typed = self.letters > 0 || self.checks || prompt.active().is_some();
         self.field.to(f64::from(u8::from(typed)), motion::FIELD);
+
+        let p = &self.power;
+        for (light, c) in self.lights.iter_mut().zip(Choice::ALL) {
+            let on = [p.hovered, p.selected, p.armed()].contains(&Some(c));
+            light.to(f64::from(u8::from(on)), motion::LIGHT);
+        }
+        if let Some(c) = p.named() {
+            self.labelled = match (p.armed().is_some(), c) {
+                (_, Choice::Sleep) => tr!("lock-sleep"),
+                (false, Choice::Restart) => tr!("lock-restart"),
+                (false, Choice::ShutDown) => tr!("lock-shut-down"),
+                (true, Choice::Restart) => tr!("lock-restart-again"),
+                (true, Choice::ShutDown) => tr!("lock-shut-down-again"),
+            };
+        }
+        let named = f64::from(u8::from(p.named().is_some()));
+        self.label.to(named, motion::LIGHT);
     }
 
     /// The right password. Returns how long it takes until the session opens.
@@ -549,7 +605,13 @@ impl View {
             self.letters as f64,
             f64::from(self.checks),
             f64::from(self.notice.is_some() || self.caps_lock),
+            f64::from(self.caret()),
+            f64::from(self.active.is_some()),
+            self.label.get(),
         ];
+        numbers.extend(self.lights.iter().map(Animated::get));
+        let armed = self.power.armed();
+        numbers.extend(Choice::ALL.map(|c| f64::from(armed == Some(c))));
         let mut widgets = Vec::new();
         for p in &self.pills {
             let before = f64::from(p.before.is_some());
@@ -564,6 +626,7 @@ impl View {
                 self.user.name.clone(),
                 self.hint(),
                 self.layout.clone().unwrap_or_default(),
+                self.labelled.clone(),
             ],
             widgets,
         }
@@ -581,6 +644,7 @@ impl View {
         if self.card_wanted() {
             self.show_card(now);
         }
+        self.power.tick(now);
         let events = self.advance_events(now);
         let player = if self.card.get() > 0. {
             self.player.advance(now)
@@ -601,7 +665,11 @@ impl View {
             &mut self.shackle,
             &mut self.card,
             &mut self.field,
-        ] {
+            &mut self.label,
+        ]
+        .into_iter()
+        .chain(&mut self.lights)
+        {
             moving |= a.advance(dt);
         }
         if moving {
@@ -631,6 +699,25 @@ impl View {
         Rect::new(side, 3., 160., 24.)
     }
 
+    /// In the lower corner at the end of the lines. Shut down is the outermost.
+    fn power_at(&self, (w, h): (f64, f64)) -> [Rect; 3] {
+        let (wide, gap, edge) = (36., 12., 24.);
+        [2., 1., 0.].map(|n| {
+            let right = w / 2. - edge - n * (wide + gap);
+            let r = Rect::new(right - wide, h - edge - wide, wide, wide);
+            if i18n::language().right_to_left {
+                r.mirrored()
+            } else {
+                r
+            }
+        })
+    }
+
+    /// From the picture of the user to the field.
+    fn password_at(&self, (_, h): (f64, f64)) -> Rect {
+        Rect::new(-110., h - 168., 220., 125.)
+    }
+
     pub fn pointer(
         &mut self,
         what: &Pointer,
@@ -644,6 +731,23 @@ impl View {
             && self.layout_at(size).contains(at)
         {
             return Some(Hit::Layout);
+        }
+        let button = Choice::ALL
+            .into_iter()
+            .zip(self.power_at(size))
+            .find_map(|(c, r)| r.contains(at).then_some(c));
+        match what {
+            Pointer::Moved => self.power.hovered = button,
+            Pointer::Left => self.power.hovered = None,
+            Pointer::Down => {
+                if let Some(c) = button {
+                    return Some(Hit::Power(c));
+                }
+                if self.password_at(size).contains(at) {
+                    return Some(Hit::Password);
+                }
+            }
+            Pointer::Up => {}
         }
         let panel = self.card_at(size);
         let inside = self.card_wanted() && panel.contains(at);
@@ -685,6 +789,7 @@ impl View {
             Some(Notice::FingerWrong) => tr!("lock-finger-wrong"),
             Some(Notice::FingerAgain) => tr!("lock-finger-again"),
             Some(Notice::FingerNeedsPassword) => tr!("lock-finger-needs-password"),
+            Some(Notice::PowerRefused) => tr!("lock-power-refused"),
             None if self.caps_lock => tr!("lock-caps"),
             None if self.finger => tr!("lock-finger"),
             None => tr!("lock-password"),
@@ -707,7 +812,7 @@ struct Backdrop {
 #[derive(Clone, PartialEq)]
 struct Looks {
     numbers: Vec<f64>,
-    texts: [String; 5],
+    texts: [String; 6],
     widgets: Vec<Widget>,
 }
 
@@ -829,6 +934,7 @@ impl Painter {
             self.user(canvas, view, h);
             canvas.restore();
             self.layout(canvas, view, size);
+            self.power(canvas, view, size);
         });
         self.notch(canvas, view);
         canvas.restore();
@@ -1123,10 +1229,106 @@ impl Painter {
         // A notice stays to be read while one types again.
         let below = view.notice.is_some() || view.caps_lock;
         layer(canvas, if below { 1. } else { 1. - typed }, 0., || {
-            let y = h - 57. + if below { 27. * typed } else { 0. };
+            let y = h - 57. + if below { 30. * typed } else { 0. };
             shaded(canvas, || self.line(canvas, &view.hint(), y, hint));
         });
-        layer(canvas, typed, 0., || field(canvas, view, h - 61.5));
+        layer(canvas, typed, 0., || self.field(canvas, view, h - 61.5));
+    }
+
+    /// A dot for each letter. E: no capture shows it while one types.
+    fn field(&self, canvas: &Canvas, view: &View, y: f64) {
+        let at = Rect::new(-80., y - 14., 160., 28.);
+        let active = view.active.is_some();
+        let light = if active { 0.3 } else { 0.22 };
+        canvas.draw_path(&squircle(at, 14.), &fill(white(light)));
+        if active {
+            let ring = Rect::new(at.x - 1., at.y - 1., at.w + 2., at.h + 2.);
+            canvas.draw_path(&squircle(ring, 15.), &stroke(white(0.85), 1.5));
+        }
+        if view.checks {
+            // It is out of sight that it was typed, so three dots say that something happens.
+            for i in -1..=1 {
+                canvas.draw_circle((i as f32 * 10., y as f32), 2.5, &fill(white(0.5)));
+            }
+            return;
+        }
+        let side = if i18n::language().right_to_left {
+            -1.
+        } else {
+            1.
+        };
+        let n = view.letters.min(13) as f64;
+        for i in 0..view.letters.min(13) {
+            let x = (i as f64 - (n - 1.) / 2.) * 10.5;
+            canvas.draw_circle((x as f32, y as f32), 3.5, &fill(Color::WHITE));
+        }
+        // After the last dot, or before the text that says what belongs here.
+        let caret = if view.letters > 0 {
+            (n - 1.) / 2. * 10.5 + 8.
+        } else {
+            let style = Text {
+                size: 13.,
+                weight: Weight::MEDIUM,
+                color: white(0.6),
+                kerning: 0.,
+                align: TextAlign::Center,
+            };
+            let text = tr!("lock-password");
+            self.shapes.text(canvas, &text, at, style);
+            -self.width(&text, style) / 2. - 4.
+        };
+        if view.caret() {
+            let x = (side * caret) as f32;
+            let line = stroke(Color::WHITE, 1.5);
+            canvas.draw_line((x, y as f32 - 7.), (x, y as f32 + 7.), &line);
+        }
+    }
+
+    fn power(&self, canvas: &Canvas, view: &View, size: (f64, f64)) {
+        let places = view.power_at(size);
+        for ((c, r), light) in Choice::ALL.into_iter().zip(places).zip(&view.lights) {
+            let (x, y) = r.middle();
+            let (middle, half) = ((x as f32, y as f32), (r.w / 2.) as f32);
+            let light = light.get().clamp(0., 1.);
+            // Dark under the light, to be seen on a bright picture.
+            canvas.draw_circle(middle, half, &fill(Color::from_argb(50, 0, 0, 0)));
+            let face = if view.power.armed() == Some(c) {
+                Color::from_rgb(255, 69, 58)
+            } else {
+                white(mix(0.16, 0.36, light))
+            };
+            canvas.draw_circle(middle, half, &fill(face));
+            if view.power.selected == Some(c) {
+                canvas.draw_circle(middle, half + 1., &stroke(white(0.85), 1.5));
+            }
+            canvas.save();
+            canvas.translate(middle);
+            power_icon(canvas, c, white(mix(0.85, 1., light)));
+            canvas.restore();
+        }
+        let rtl = i18n::language().right_to_left;
+        let style = Text {
+            size: 13.,
+            weight: Weight::SEMI_BOLD,
+            color: Color::WHITE,
+            kerning: 0.,
+            align: if rtl {
+                TextAlign::Left
+            } else {
+                TextAlign::Right
+            },
+        };
+        let first = places[0];
+        let at = if rtl {
+            Rect::new(first.x + first.w + 14., first.y, 260., first.h)
+        } else {
+            Rect::new(first.x - 14. - 260., first.y, 260., first.h)
+        };
+        layer(canvas, view.label.get().clamp(0., 1.), 0., || {
+            shaded(canvas, || {
+                self.shapes.text(canvas, &view.labelled, at, style);
+            });
+        });
     }
 
     fn layout(&self, canvas: &Canvas, view: &View, size: (f64, f64)) {
@@ -1199,26 +1401,21 @@ fn shaded(canvas: &Canvas, draw: impl FnOnce()) {
     canvas.restore();
 }
 
-/// A dot for each letter. E: no capture shows it while one types.
-fn field(canvas: &Canvas, view: &View, y: f64) {
-    let at = Rect::new(-80., y - 14., 160., 28.);
-    canvas.draw_path(&squircle(at, 14.), &fill(white(0.22)));
-    let n = view.letters.min(13);
-    let color = if view.checks {
-        white(0.5)
-    } else {
-        Color::WHITE
-    };
-    if view.checks {
-        // It is out of sight that it was typed, so three dots say that something happens.
-        for i in -1..=1 {
-            canvas.draw_circle((i as f32 * 10., y as f32), 2.5, &fill(color));
+/// In a square of 16 around (0, 0).
+fn power_icon(canvas: &Canvas, choice: Choice, color: Color) {
+    let line = stroke(color, 1.8);
+    let round = skia_safe::Rect::from_xywh(-6.2, -6.2, 12.4, 12.4);
+    match choice {
+        Choice::Sleep => Icon::Moon.draw(canvas, 18., color),
+        Choice::Restart => {
+            canvas.draw_arc(round, -20., -310., false, &line);
+            canvas.draw_line((6.4, -6.6), (6.4, -2.2), &line);
+            canvas.draw_line((6.4, -2.2), (2., -2.2), &line);
         }
-        return;
-    }
-    for i in 0..n {
-        let x = (i as f64 - (n as f64 - 1.) / 2.) * 10.5;
-        canvas.draw_circle((x as f32, y as f32), 3.5, &fill(color));
+        Choice::ShutDown => {
+            canvas.draw_arc(round, -55., 290., false, &line);
+            canvas.draw_line((0., -7.4), (0., -1.), &line);
+        }
     }
 }
 
@@ -1554,6 +1751,48 @@ mod tests {
     }
 
     #[test]
+    fn enter_opens_the_field_and_its_line_blinks_for_a_while() {
+        let (mut v, mut p, k) = (view(), Prompt::new(), Keyboard::new());
+        run(&mut v, 3.);
+        assert!(!v.caret() && v.next_event().is_none());
+        p.key(Key::Enter, b"", v.now);
+        v.show(&p, &k, v.now);
+        assert!(v.caret());
+        run(&mut v, motion::BLINK + 0.02);
+        assert!(!v.caret() && v.field.get() > 0.9);
+        let mut steps = 0;
+        while let Some(t) = v.next_event() {
+            v.advance(t);
+            steps += 1;
+            assert!(steps < 40, "it would never sleep");
+        }
+        assert!(steps > 10 && v.caret(), "then it stays");
+        p.key(Key::Escape, b"", v.now);
+        v.show(&p, &k, v.now);
+        run(&mut v, 2.);
+        assert!(v.field.get() < 0.01 && !v.caret());
+    }
+
+    #[test]
+    fn the_pointer_finds_the_buttons_and_the_field() {
+        let size = (1344., 873.);
+        let mut v = view();
+        run(&mut v, 3.);
+        let at = |(x, y): (f64, f64)| (x + size.0 / 2., y);
+        for (c, r) in Choice::ALL.into_iter().zip(v.power_at(size)) {
+            let hit = v.pointer(&Pointer::Down, at(r.middle()), size, 3.);
+            assert_eq!(hit, Some(Hit::Power(c)));
+            assert_eq!(v.pointer(&Pointer::Moved, at(r.middle()), size, 3.), None);
+            assert_eq!(v.power.hovered, Some(c));
+        }
+        v.pointer(&Pointer::Left, (0., 0.), size, 3.);
+        assert_eq!(v.power.hovered, None);
+        let hit = v.pointer(&Pointer::Down, at((0., size.1 - 61.)), size, 3.);
+        assert_eq!(hit, Some(Hit::Password));
+        assert_eq!(v.pointer(&Pointer::Down, at((0., 300.)), size, 3.), None);
+    }
+
+    #[test]
     fn pills_keep_their_order_and_leave() {
         let mut v = view();
         let battery = |minutes| Widget::Battery { minutes };
@@ -1816,6 +2055,9 @@ mod tests {
             let p = v.card_at(size);
             assert!(p.y > size.1 * 0.265 + 22., "{size:?}");
             assert!(p.y + p.h < size.1 - 141. - 23.5, "{size:?}");
+            let field = v.password_at(size);
+            assert!(p.y + p.h < field.y, "{size:?}");
+            assert!(v.power_at(size)[0].x > field.x + field.w + 274., "{size:?}");
         }
     }
 }

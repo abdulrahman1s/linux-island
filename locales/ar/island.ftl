@@ -100,6 +100,14 @@ lock-caps = مفتاح الأحرف الكبيرة مفعّل
 lock-finger-wrong = لم يتم التعرف على البصمة
 lock-finger-again = المس المستشعر مرة أخرى
 lock-finger-needs-password = أدخل كلمة المرور لاستخدام البصمة
+lock-sleep = إسبات
+lock-restart = إعادة التشغيل
+lock-shut-down = إيقاف التشغيل
+# After the first click or key
+lock-restart-again = اضغط مرة أخرى لإعادة التشغيل
+lock-shut-down-again = اضغط مرة أخرى لإيقاف التشغيل
+# Another program prevents it, or others are logged in
+lock-power-refused = لا يمكن ذلك الآن
 lock-minutes = { "\u200F" }{ $minutes } د
 lock-hours = { "\u200F" }{ $hours } س
 lock-hours-minutes = { "\u200F" }{ $hours } س { $minutes } د

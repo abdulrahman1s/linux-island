@@ -15,6 +15,7 @@ mod events;
 pub mod feed;
 mod keyboard;
 mod pictures;
+mod power;
 mod prompt;
 mod secret;
 mod session;

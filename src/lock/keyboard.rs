@@ -195,6 +195,9 @@ impl Keyboard {
         let key = match symbol {
             Keysym::Return | Keysym::KP_Enter | Keysym::ISO_Enter => Some(Key::Enter),
             Keysym::Escape => Some(Key::Escape),
+            Keysym::ISO_Left_Tab => Some(Key::Previous),
+            Keysym::Tab if self.is(xkb::MOD_NAME_SHIFT) => Some(Key::Previous),
+            Keysym::Tab => Some(Key::Next),
             Keysym::BackSpace | Keysym::Delete if ctrl || logo => Some(Key::Clear),
             Keysym::BackSpace => Some(Key::Backspace),
             Keysym::u | Keysym::U if ctrl => Some(Key::Clear),

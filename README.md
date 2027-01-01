@@ -151,7 +151,8 @@ The file is then a link that the settings app shows but does not change. What yo
 ## Lock screen
 
 `linux-island lock` locks the screen and returns when it is locked, so `linux-island lock && systemctl suspend` is safe.
-It takes the password, or a finger if `services.fprintd` is on. On NixOS:
+It takes the password, or a finger if `services.fprintd` is on. Enter or a click opens the password field. Sleep, restart
+and shut down are in the corner, also with the Tab key; the last two ask you to press again. On NixOS:
 
 ```nix
 services.linux-island.lockScreen.enable = true;

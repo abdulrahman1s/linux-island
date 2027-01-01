@@ -3,6 +3,7 @@
 use super::auth::{Answer, Finger};
 use super::background::Background;
 use super::keyboard::Keyboard;
+use super::power::Choice;
 use super::prompt::{Key, Prompt};
 use super::view::{Painter, Sky, Style, View, Widget};
 use super::{Options, background};
@@ -31,6 +32,8 @@ pub fn draw(folder: &Path) -> Result<()> {
         ("lock-hud", Style::Glass, 6),
         ("lock-hud-battery", Style::Glass, 7),
         ("lock-plain", Style::Glass, 8),
+        ("lock-field", Style::Glass, 9),
+        ("lock-power", Style::Glass, 10),
     ] {
         let mut options = Options {
             style,
@@ -98,6 +101,13 @@ pub fn draw(folder: &Path) -> Result<()> {
         if what == 3 {
             prompt.key(Key::Enter, b"", now);
             prompt.answer(1, Answer::No(None), now);
+        }
+        if what == 9 {
+            // So that the line in it is there after the next 1.5 seconds.
+            prompt.key(Key::Enter, b"", now + 0.2);
+        }
+        if what == 10 {
+            view.power.press(Choice::ShutDown, now);
         }
         view.show(&prompt, &keyboard, now);
         run(&mut view, &mut now, 1.5);

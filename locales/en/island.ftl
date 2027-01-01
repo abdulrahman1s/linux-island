@@ -89,6 +89,14 @@ lock-caps = Caps Lock is on
 lock-finger-wrong = Fingerprint not recognised
 lock-finger-again = Touch the sensor again
 lock-finger-needs-password = Enter your password to use fingerprints
+lock-sleep = Sleep
+lock-restart = Restart
+lock-shut-down = Shut Down
+# After the first click or key
+lock-restart-again = Press again to restart
+lock-shut-down-again = Press again to shut down
+# Another program prevents it, or others are logged in
+lock-power-refused = This is not possible right now
 lock-minutes = { $minutes }m
 lock-hours = { $hours }h
 lock-hours-minutes = { $hours }h { $minutes }m

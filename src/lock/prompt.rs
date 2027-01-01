@@ -12,8 +12,11 @@ pub enum Key {
     Backspace,
     /// The whole password.
     Clear,
-    /// The same, or stop a check that takes long.
+    /// The same, or stop a check that takes long. Without a password it leaves the field.
     Escape,
+    /// Tab, and with Shift. They are for the buttons.
+    Next,
+    Previous,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub enum Notice {
     FingerWrong,
     FingerAgain,
     FingerNeedsPassword,
+    /// The computer does not sleep, restart or shut down now.
+    PowerRefused,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +61,8 @@ pub struct Prompt {
     /// Counts what was wrong, for the shake.
     pub shakes: u32,
     pub finger: bool,
+    /// The field is there to type in, since the last key.
+    active: Option<f64>,
 }
 
 /// PAM itself waits two seconds after a wrong password. This is what comes on top of it.
@@ -69,6 +76,8 @@ const fn pause(failures: u32) -> u32 {
 }
 
 const NOTICE: f64 = 4.;
+/// An empty field that nobody types in goes after this.
+const UNUSED: f64 = 30.;
 
 impl Prompt {
     pub fn new() -> Self {
@@ -82,6 +91,7 @@ impl Prompt {
             notice_until: 0.,
             shakes: 0,
             finger: false,
+            active: None,
         }
     }
 
@@ -104,12 +114,37 @@ impl Prompt {
 
     /// When something changes by itself.
     pub fn next_event(&self) -> Option<f64> {
-        self.notice.as_ref().map(|_| self.notice_until)
+        let notice = self.notice.as_ref().map(|_| self.notice_until);
+        let unused = self.active.filter(|_| self.is_unused()).map(|t| t + UNUSED);
+        notice.into_iter().chain(unused).min_by(f64::total_cmp)
+    }
+
+    fn is_unused(&self) -> bool {
+        self.state == State::Typing && self.secret.is_empty()
+    }
+
+    /// Since when the field waits for the next key.
+    pub const fn active(&self) -> Option<f64> {
+        self.active
+    }
+
+    /// As a click on the field does.
+    pub fn activate(&mut self, now: f64) {
+        if self.state == State::Typing {
+            self.active = Some(now);
+        }
+    }
+
+    pub fn power_refused(&mut self, now: f64) {
+        self.tell(Notice::PowerRefused, now);
     }
 
     /// `true` if it looks different now.
     pub fn tick(&mut self, now: f64) -> bool {
-        self.notice.is_some() && now >= self.notice_until && self.notice.take().is_some()
+        let notice =
+            self.notice.is_some() && now >= self.notice_until && self.notice.take().is_some();
+        let unused = self.is_unused() && self.active.take_if(|t| now >= *t + UNUSED).is_some();
+        notice || unused
     }
 
     fn tell(&mut self, notice: Notice, now: f64) {
@@ -134,11 +169,13 @@ impl Prompt {
         if !matches!(self.notice, Some(Notice::Wait(_))) {
             self.notice = None;
         }
+        self.active = Some(now);
         match key {
             Key::Type => {
                 self.secret.push(text);
             }
             Key::Backspace => self.secret.pop(),
+            Key::Escape if self.secret.is_empty() => self.active = None,
             Key::Clear | Key::Escape => self.secret.clear(),
             Key::Enter if now >= self.closed_until && !self.secret.is_empty() => {
                 self.tries += 1;
@@ -146,7 +183,7 @@ impl Prompt {
                 let secret = std::mem::replace(&mut self.secret, Secret::new());
                 return Do::Check(self.tries, secret);
             }
-            Key::Enter => {}
+            Key::Enter | Key::Next | Key::Previous => {}
         }
         Do::Nothing
     }
@@ -157,6 +194,7 @@ impl Prompt {
             return;
         }
         self.state = State::Typing;
+        self.active = Some(now);
         match answer {
             Answer::Yes => self.open(),
             Answer::No(said) => {
@@ -201,6 +239,7 @@ impl Prompt {
     fn open(&mut self) {
         self.secret.clear();
         self.notice = None;
+        self.active = None;
         self.state = State::Open;
     }
 }
@@ -263,6 +302,27 @@ mod tests {
         assert!(p.notice().is_some());
         assert!(p.tick(5.) && p.notice().is_none() && p.next_event().is_none());
         assert!(enter(&mut p, "y", 5.).is_some());
+    }
+
+    #[test]
+    fn enter_alone_opens_the_field() {
+        let mut p = Prompt::new();
+        assert_eq!((p.active(), p.next_event()), (None, None));
+        assert!(matches!(p.key(Key::Enter, b"", 1.), Do::Nothing));
+        assert_eq!((p.active(), p.next_event()), (Some(1.), Some(31.)));
+        p.key(Key::Type, b"a", 2.);
+        assert_eq!(p.next_event(), None, "a password that was begun stays");
+        p.key(Key::Escape, b"", 3.);
+        assert!(p.letters() == 0 && p.active().is_some());
+        p.key(Key::Escape, b"", 4.);
+        assert_eq!(p.active(), None);
+
+        p.activate(10.);
+        assert!(!p.tick(39.) && p.tick(40.) && p.active().is_none());
+        enter(&mut p, "ab", 50.).unwrap();
+        assert!(!p.tick(90.), "it is checked");
+        p.answer(1, Answer::No(None), 91.);
+        assert_eq!(p.active(), Some(91.), "for the next try");
     }
 
     #[test]
