@@ -1,5 +1,15 @@
 # Changelog
 
+# [0.2.0](https://github.com/abdulrahman1s/linux-island/compare/v0.1.0...v0.2.0) (2027-01-01)
+
+### Bug Fixes
+
+* show that the sound was muted ([744a947](https://github.com/abdulrahman1s/linux-island/commit/744a947057e35baa70d18191fa4a1abb4f8204da))
+
+### Features
+
+* a click on the privacy sign shows who uses it ([9e6724f](https://github.com/abdulrahman1s/linux-island/commit/9e6724fecb7802c70a68775d33198a2f5a02bb02))
+
 # [0.1.0](https://github.com/abdulrahman1s/linux-island/compare/v0.0.0...v0.1.0) (2027-01-01)
 
 ### Features
