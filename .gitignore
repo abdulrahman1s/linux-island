@@ -1,0 +1,8 @@
+target/
+/out/
+/result
+node_modules/
+# Local only.
+/docs/
+/notes/
+*.dmg
