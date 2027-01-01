@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.3](https://github.com/abdulrahman1s/linux-island/compare/v0.2.2...v0.2.3) (2027-01-01)
+
+### Bug Fixes
+
+* **nix:** lock before sleep as soon as the lock screen is turned on ([3224832](https://github.com/abdulrahman1s/linux-island/commit/3224832c4328360ec6fcd654a9d25b1f464150c8))
+
 ## [0.2.2](https://github.com/abdulrahman1s/linux-island/compare/v0.2.1...v0.2.2) (2027-01-01)
 
 ### Bug Fixes
