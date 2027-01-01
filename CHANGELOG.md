@@ -1,5 +1,11 @@
 # Changelog
 
+# [0.3.0](https://github.com/abdulrahman1s/linux-island/compare/v0.2.3...v0.3.0) (2027-01-01)
+
+### Features
+
+* **lock:** a password field that Enter opens, and sleep, restart and shut down ([84fda63](https://github.com/abdulrahman1s/linux-island/commit/84fda63e4857cb433cc7bd3e96758d74c3f84af6))
+
 ## [0.2.3](https://github.com/abdulrahman1s/linux-island/compare/v0.2.2...v0.2.3) (2027-01-01)
 
 ### Bug Fixes
