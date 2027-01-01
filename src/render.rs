@@ -354,7 +354,7 @@ pub fn all(folder: &Path, font: &str) -> Result<()> {
         painter.draw(c, &i);
     })?;
     // The styles that can be chosen.
-    picture(&folder.join("styles.png"), 9, |c, row| {
+    picture(&folder.join("styles.png"), 11, |c, row| {
         let mut config = Config::default();
         let mut open = false;
         let mut hud = None;
@@ -381,6 +381,16 @@ pub fn all(folder: &Path, font: &str) -> Result<()> {
             }
             6 => (config.control_choice, open) = (ControlChoice::CopyLink, true),
             7 => config.disable_waveform = true,
+            9 | 10 => {
+                config.volume_progress_style = HudStyle::Stylized;
+                config.show_volume_percentage = true;
+                hud = Some(Hud {
+                    off: true,
+                    switched: true,
+                    icon: (row == 10).then_some(crate::icons::Icon::Headphones),
+                    ..Hud::new(HudKind::Volume, 0.65)
+                });
+            }
             _ => config.replace_waveform_during_focus = true,
         }
         let mut i = Island::new(Options {

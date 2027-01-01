@@ -102,7 +102,10 @@ impl Keys {
             Key::Mute => {
                 self.sound.muted = !self.sound.muted;
                 self.tell(audio::Command::Muted(self.sound.muted))?;
-                Some(self.sound_hud())
+                Some(Hud {
+                    switched: true,
+                    ..self.sound_hud()
+                })
             }
             Key::Brightness(step) => {
                 let (path, raw, hud) = self.screen.as_ref()?.step(step, HudKind::Brightness, 1)?;

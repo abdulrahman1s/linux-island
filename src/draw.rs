@@ -454,6 +454,9 @@ impl Painter {
                         (Some(icon), _) => {
                             canvas.translate((-1., 0.));
                             icon.draw(canvas, 13.5 * SYMBOL - small, WHITE);
+                            if hud.kind == HudKind::Volume {
+                                slash(canvas, island.muted.get());
+                            }
                         }
                         (None, HudKind::Volume) => {
                             // The waves go towards the text.
@@ -652,7 +655,7 @@ impl Painter {
                 align: TextAlign::Right,
                 ..LABEL
             };
-            let text = format!("{:.0}", island.hud.value.max(0.) * 100.);
+            let text = format!("{:.0}", island.hud.filled().max(0.) * 100.);
             let w = f64::from(self.paragraph(&text, style).max_intrinsic_width());
             let r = Rect::new(bar.right() - w, middle - 9., w, 18.);
             self.text(
@@ -1957,12 +1960,19 @@ fn speaker(canvas: &Canvas, waves: [f64; 2], muted: f64, color: Color) {
             );
         });
     }
-    let muted = muted.clamp(0., 1.);
-    if muted > 0.01 {
-        canvas.translate((-1., 0.));
+    canvas.translate((-1., 0.));
+    slash(canvas, muted);
+    canvas.restore();
+}
+
+/// A line through a symbol whose sound is off. `part` of it is drawn.
+fn slash(canvas: &Canvas, part: f64) {
+    let part = part.clamp(0., 1.);
+    if part > 0.01 {
+        canvas.save();
         canvas.rotate(45., None);
         canvas.translate((-8.75, 0.));
-        canvas.scale((muted as f32, 1.));
+        canvas.scale((part as f32, 1.));
         for (w, h, color) in [
             (18.5, 2.4, Color::BLACK),
             (17.5, 1.4, Color::from_rgb(170, 170, 170)),
@@ -1970,8 +1980,8 @@ fn speaker(canvas: &Canvas, waves: [f64; 2], muted: f64, color: Color) {
             let bar = SkRect::from_xywh(8.75 - w / 2., -h / 2., w, h);
             canvas.draw_rrect(RRect::new_rect_xy(bar, h / 2., h / 2.), &fill(color));
         }
+        canvas.restore();
     }
-    canvas.restore();
 }
 
 /// Its rays are longer the brighter it is.

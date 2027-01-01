@@ -349,6 +349,8 @@ pub struct Hud {
     pub known: bool,
     /// The sound is off, or the focus is.
     pub off: bool,
+    /// `off` is what has just changed.
+    pub switched: bool,
     /// The battery is at or below the level of its warning.
     pub low: bool,
     /// The computer saves power.
@@ -371,6 +373,7 @@ impl Hud {
             value,
             known: true,
             off: false,
+            switched: false,
             low: false,
             saving: matches!(kind, HudKind::LowPower),
             icon: None,
@@ -384,6 +387,15 @@ impl Hud {
             },
             copied: Copied::Text,
             limit: None,
+        }
+    }
+
+    /// How full its picture is: nothing is heard of a sound that is off.
+    pub fn filled(&self) -> f64 {
+        if self.kind == HudKind::Volume && self.off {
+            0.
+        } else {
+            self.value
         }
     }
 }
@@ -2121,9 +2133,22 @@ impl Island {
                 self.word_before = (Word::default(), false);
                 self.begin_parts(takes / 2.);
                 // A bar that just appears does not fill from zero.
-                self.hud_value.set(hud.value);
+                self.hud_value.set(hud.filled());
                 self.hud_symbol.set(hud.value);
-                self.muted.set(f64::from(u8::from(hud.off)));
+                let off = |off: bool| f64::from(u8::from(off));
+                self.muted.set(off(hud.off));
+                if hud.switched {
+                    // One sees it change, once there is room.
+                    let old = Hud {
+                        off: !hud.off,
+                        ..hud
+                    };
+                    self.hud_value.set(old.filled());
+                    self.muted.set(off(old.off));
+                    self.hud_value
+                        .later(hud.filled(), motion::LEVEL, takes * 0.5);
+                    self.muted.later(off(hud.off), motion::SYMBOL, takes * 0.5);
+                }
                 for (wave, on) in self.waves.iter_mut().zip(Self::waves(hud)) {
                     wave.set(f64::from(u8::from(on)));
                 }
@@ -2177,7 +2202,7 @@ impl Island {
             k if k.is_battery() => motion::BATTERY,
             _ => motion::RING,
         };
-        self.hud_value.to(hud.value, spring);
+        self.hud_value.to(hud.filled(), spring);
         self.hud_symbol.to(hud.value, motion::SYMBOL);
         self.muted.to(is(hud.off), motion::SYMBOL);
         for (wave, on) in self.waves.iter_mut().zip(Self::waves(hud)) {
@@ -2777,6 +2802,33 @@ mod tests {
         assert_eq!(i.view(), View::Playing);
         run(&mut i, 1.);
         assert_eq!(i.view(), View::Idle);
+    }
+
+    #[test]
+    fn muting_drains_the_bar_and_unmuting_fills_it() {
+        for off in [true, false] {
+            let mut i = Island::new(Options::default());
+            let (old, new) = if off { (0.6, 0.) } else { (0., 0.6) };
+            i.show_hud(Hud {
+                off,
+                switched: true,
+                ..Hud::new(HudKind::Volume, 0.6)
+            });
+            run(&mut i, 0.1);
+            assert_eq!(i.hud_value.get(), old, "first as it was");
+            assert_eq!(i.muted.get(), f64::from(u8::from(!off)));
+            run(&mut i, 1.);
+            assert!((i.hud_value.get() - new).abs() < 0.01);
+            assert!((i.muted.get() - f64::from(u8::from(off))).abs() < 0.01);
+            // Again while it is shown.
+            i.show_hud(Hud {
+                off: !off,
+                switched: true,
+                ..Hud::new(HudKind::Volume, 0.6)
+            });
+            run(&mut i, 0.05);
+            assert!((0.01..0.59).contains(&i.hud_value.get()), "on the way");
+        }
     }
 
     #[test]

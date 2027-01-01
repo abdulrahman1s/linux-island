@@ -170,7 +170,8 @@ fn line(hud: Hud) -> Option<String> {
         Some(false) => " start",
         None => "",
     };
-    Some(format!("{name} {}{muted}{limit}", hud.value))
+    let switched = if hud.switched { " switched" } else { "" };
+    Some(format!("{name} {}{muted}{switched}{limit}", hud.value))
 }
 
 fn understand(line: &str) -> Option<Said> {
@@ -185,6 +186,7 @@ fn understand(line: &str) -> Option<Said> {
     for word in words {
         match word {
             "muted" => hud.off = true,
+            "switched" => hud.switched = true,
             "start" => hud.limit = Some(false),
             "end" => hud.limit = Some(true),
             _ => return None,
