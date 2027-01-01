@@ -200,6 +200,11 @@ in
       wantedBy = [ "graphical-session.target" ];
       partOf = [ "graphical-session.target" ];
       after = [ "graphical-session.target" ];
+      # A switch to another configuration starts no new user services, but it starts this one again.
+      # Else nothing would lock before sleep until the next login.
+      wants = lib.mkIf (cfg.lockScreen.enable && cfg.lockScreen.automatic) [
+        "linux-island-lock-automatic.service"
+      ];
       unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
       # Without a usable GPU it would try for ever.
       startLimitIntervalSec = 60;

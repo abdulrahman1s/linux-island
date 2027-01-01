@@ -210,8 +210,7 @@ pkgs.testers.runNixOSTest {
 
     with subtest("locks, and opens with the right password only"):
         lock = "systemctl --user --machine=alice@ is-active linux-island-lock"
-        machine.succeed("systemctl --user --machine=alice@ start linux-island-lock-automatic")
-        # It holds up the sleep.
+        # The island has brought it along, and it holds up the sleep.
         machine.wait_until_succeeds("systemd-inhibit --list | grep swayidle", timeout=timedelta(seconds=10))
         machine.succeed("loginctl lock-sessions")
         machine.wait_until_succeeds(lock, timeout=timedelta(seconds=30))
