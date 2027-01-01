@@ -9,6 +9,9 @@
 //!   or more at once. This is what Steam itself reads to go on after a pause. The sizes of the
 //!   chunks are in depotcache/DEPOT_MANIFEST.manifest.
 //!
+//! What a game needs, like a runtime of Steam, comes in the same update, and before the game. The log
+//! and the records have bytes of their own for each, and the manifest of the game has the sum.
+//!
 //! So the log says what happens, and the records are added up for the exact bytes. All of it was
 //! read from the client of December 2026 (1797911173) and compared with published logs. The size
 //! of downloading/ID says nothing, as Steam reserves the space first.
@@ -412,7 +415,8 @@ impl Client {
         let (name, picture) = (about.name.clone(), about.picture.clone());
         let saved = App::read(&about.manifest).unwrap_or_default().bytes;
         let run = self.log.runs.get(&id);
-        let start = run.map_or(saved, |r| r.start);
+        let parts = run.map_or_else(|| vec![(id, saved)], |r| r.parts(id));
+        let start = Bytes::sum(parts.iter().map(|p| p.1));
 
         // Another update, or the same one again after a pause.
         let number = run.map_or(0, |r| r.number);
@@ -426,11 +430,11 @@ impl Client {
         let live = self.live.get_or_insert_with(|| Live::new(id, number));
         let running = self.log.running.is_some();
         if running {
-            live.read(&self.root);
+            live.read(&self.root, &parts);
         }
         // While it runs, only the records are up to date. They are all there if their totals are
         // that of Steam.
-        let now = live.bytes(start).map(|b| b.max(start));
+        let now = live.bytes(&parts);
         let now = match now {
             None if running && phase != Phase::Preparing => None,
             now => Some(now.unwrap_or(start)),
@@ -489,6 +493,14 @@ struct Bytes {
 impl Bytes {
     fn totals(self) -> (u64, u64) {
         (self.download.1, self.stage.1)
+    }
+
+    fn sum(all: impl Iterator<Item = Self>) -> Self {
+        let add = |a: (u64, u64), b: (u64, u64)| (a.0.saturating_add(b.0), a.1.saturating_add(b.1));
+        all.fold(Self::default(), |a, b| Self {
+            download: add(a.download, b.download),
+            stage: add(a.stage, b.stage),
+        })
     }
 
     fn max(self, other: Self) -> Self {
@@ -578,16 +590,26 @@ struct Log {
     stopped: Option<(u32, Phase)>,
     /// The bytes at the last start of each update.
     runs: HashMap<u32, Run>,
+    /// What the one that runs brings with it, until it starts itself.
+    others: BTreeMap<u32, Bytes>,
     /// Bytes per second.
     rate: Option<f64>,
     finished: Vec<u32>,
 }
 
-#[derive(Clone, Copy)]
 struct Run {
     /// Counts the starts.
     number: u64,
     start: Bytes,
+    /// Other apps that come in the same update.
+    others: BTreeMap<u32, Bytes>,
+}
+
+impl Run {
+    fn parts(&self, id: u32) -> Vec<(u32, Bytes)> {
+        let others = self.others.iter().map(|(&id, &bytes)| (id, bytes));
+        others.chain([(id, self.start)]).collect()
+    }
 }
 
 impl Log {
@@ -628,10 +650,23 @@ impl Log {
         {
             self.phase(id, names);
         } else if let Some(bytes) = text.strip_prefix("update started : ") {
-            let number = self.runs.get(&id).map_or(0, |r| r.number) + 1;
-            if let Some(start) = Bytes::read(bytes) {
-                self.runs.insert(id, Run { number, start });
-            }
+            // That of the shaders says the same, but then no app runs.
+            let (Some(start), Some((running, _))) = (Bytes::read(bytes), self.running) else {
+                return;
+            };
+            let others = if id == running {
+                std::mem::take(&mut self.others)
+            } else {
+                // It can go on without the other one later.
+                self.others.insert(id, start);
+                BTreeMap::new()
+            };
+            let run = Run {
+                number: self.runs.get(&id).map_or(0, |r| r.number) + 1,
+                start,
+                others,
+            };
+            self.runs.insert(id, run);
         } else if let Some(why) = text.strip_prefix("update canceled : ") {
             let turn = ["Priority (", "Restart (", "Shader Priority ("];
             let phase = match turn.iter().any(|t| why.starts_with(t)) {
@@ -688,6 +723,9 @@ impl Log {
         } else {
             Phase::Preparing
         };
+        if self.running.is_none_or(|(running, _)| running != id) {
+            self.others.clear();
+        }
         self.running = Some((id, phase));
     }
 
@@ -723,7 +761,8 @@ impl Bytes {
 struct Live {
     id: u32,
     number: u64,
-    depots: BTreeMap<PathBuf, Depot>,
+    /// Each with its app.
+    depots: BTreeMap<PathBuf, (u32, Depot)>,
     /// The last record.
     written: f64,
     speed: Speed,
@@ -740,8 +779,7 @@ impl Live {
         }
     }
 
-    fn read(&mut self, root: &Path) {
-        let start = format!("state_{}_", self.id);
+    fn read(&mut self, root: &Path, parts: &[(u32, Bytes)]) {
         // Steam can put them into another library than the game.
         let libraries = libraries(root);
         for library in &libraries {
@@ -750,31 +788,50 @@ impl Live {
             };
             for file in files.flatten() {
                 let name = file.file_name();
-                let depot = name.to_str().and_then(|name| {
-                    let depot = name.strip_prefix(&start)?.strip_suffix(".patch")?;
-                    depot.split('_').next()?.parse::<u32>().ok()
+                let numbers = name.to_str().and_then(|name| {
+                    let all = name.strip_prefix("state_")?.strip_suffix(".patch")?;
+                    let mut all = all.split('_').map(str::parse::<u32>);
+                    Some((all.next()?.ok()?, all.next()?.ok()?))
                 });
-                if let Some(depot) = depot {
-                    let entry = self.depots.entry(file.path()).or_default();
-                    if let Some(written) = entry.read(&file.path(), depot, &libraries) {
-                        self.written = self.written.max(written);
-                    }
+                let Some((app, depot)) = numbers.filter(|n| parts.iter().any(|p| p.0 == n.0))
+                else {
+                    continue;
+                };
+                let (_, entry) = self
+                    .depots
+                    .entry(file.path())
+                    .or_insert_with(|| (app, Depot::default()));
+                if let Some(written) = entry.read(&file.path(), depot, &libraries) {
+                    self.written = self.written.max(written);
                 }
             }
         }
     }
 
     /// `None` if something is missing.
-    fn bytes(&self, start: Bytes) -> Option<Bytes> {
-        let (mut all, mut writes) = (start, 0_u64);
-        (all.download.0, all.stage.0) = (0, 0);
-        for depot in self.depots.values() {
-            depot.chunks.as_ref()?;
-            all.download.0 = all.download.0.saturating_add(depot.downloaded);
-            all.stage.0 = all.stage.0.saturating_add(depot.staged);
-            writes = writes.saturating_add(depot.total);
+    fn bytes(&self, parts: &[(u32, Bytes)]) -> Option<Bytes> {
+        let mut all = Vec::new();
+        for &(id, start) in parts {
+            let (mut now, mut writes) = (start, 0_u64);
+            (now.download.0, now.stage.0) = (0, 0);
+            let mut depots = self.depots.values().filter(|d| d.0 == id).peekable();
+            if depots.peek().is_none() && parts.len() > 1 {
+                // Its turn has not come yet.
+                all.push(start);
+                continue;
+            }
+            for (_, depot) in depots {
+                depot.chunks.as_ref()?;
+                now.download.0 = now.download.0.saturating_add(depot.downloaded);
+                now.stage.0 = now.stage.0.saturating_add(depot.staged);
+                writes = writes.saturating_add(depot.total);
+            }
+            if writes != start.stage.1 {
+                return None;
+            }
+            all.push(now.max(start));
         }
-        (!self.depots.is_empty() && writes == start.stage.1).then_some(all)
+        (!self.depots.is_empty()).then(|| Bytes::sum(all.into_iter()))
     }
 }
 
@@ -1511,6 +1568,68 @@ mod tests {
 
         drop(handle);
         assert!(events.recv_timeout(Duration::from_secs(5)).is_err());
+    }
+
+    /// The lines are of a real one: Steam loads its runtime first, and the game had 0 B all the time.
+    #[test]
+    fn counts_what_comes_with_a_game() {
+        let home = Home::new("together");
+        home.app([0, 0, 0, 0]);
+        home.write("depotcache/71_7.manifest", manifest(&[1, 2, 3]));
+        home.write("depotcache/621_77.manifest", manifest(&[4, 5]));
+        let runtime = "steamapps/downloading/state_70_71.patch";
+        let game = "steamapps/downloading/state_620_621.patch";
+        home.write(runtime, [header(7, 3 * MIB), record(1, 4, 1)].concat());
+        home.write("logs/content_log.txt", "");
+        let (_handle, steam, events) = run(&home);
+        *steam.lock().unwrap() = Some(pipe().unwrap().1);
+        home.log(&[
+            "Client version: 1797911173",
+            "AppID 620 state changed : Update Required,Update Queued,Update Running,",
+            "AppID 70 state changed : Update Required,Update Queued,Update Running,",
+            "AppID 620 App update changed : Running Update,",
+            "AppID 70 update started : download 0/3000, store 0/0, reuse 0/0, delta 0/0, stage 0/3145728 ",
+            "AppID 620 update started : download 0/2000, store 0/0, reuse 0/0, delta 0/0, stage 0/2097152 ",
+            "AppID 620 App update changed : Running Update,Downloading,Staging,",
+        ]);
+        // The game has no records yet.
+        let first = state(&events, Phase::Downloading, Some(1000));
+        assert_eq!((first.id, first.total), (620, 5000));
+        home.write(game, header(77, 2 * MIB));
+        home.add(runtime, record(2, 4, 1));
+        state(&events, Phase::Downloading, Some(2000));
+
+        // The shaders are between, and they are not the game.
+        home.log(&[
+            "AppID 620 update canceled : Shader Priority (Suspended)",
+            "AppID 620 App update changed : None",
+            "AppID 620 state changed : Update Required,Update Queued,Update Started, (Suspended)",
+            "AppID 620 Shader update changed : Running Update,",
+            "AppID 620 update started : download 0/10, store 0/0, reuse 0/0, delta 0/0, stage 0/20 ",
+        ]);
+        // Steam writes the sum into the manifest of the game.
+        home.app([5000, 2000, 5 * MIB, 2 * MIB]);
+        let waits = state(&events, Phase::Queued, Some(2000));
+        assert_eq!(waits.total, 5000);
+
+        home.log(&[
+            "AppID 620 App update changed : Running Update,",
+            "AppID 70 update started : download 2000/3000, store 0/0, reuse 0/0, delta 0/0, stage 2097152/3145728 ",
+            "AppID 620 update started : download 0/2000, store 0/0, reuse 0/0, delta 0/0, stage 0/2097152 ",
+            "AppID 620 App update changed : Running Update,Downloading,Staging,",
+        ]);
+        home.add(runtime, record(3, 4, 1));
+        state(&events, Phase::Downloading, Some(3000));
+        home.add(game, record(4, 4, 1));
+        state(&events, Phase::Downloading, Some(4000));
+        home.log(&[
+            "AppID 620 App update changed : Running Update,Committing,",
+            "AppID 70 finished update, 1 mounted depots (BuildID 1) : 71 (7),",
+            "AppID 620 finished update, 1 mounted depots (BuildID 1) : 621 (77),",
+            "AppID 620 App update changed : None",
+        ]);
+        let done = until(&events, |e| matches!(e, Event::Done { .. }));
+        assert!(matches!(done, Event::Done { id: 620, .. }));
     }
 
     #[test]
