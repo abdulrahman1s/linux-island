@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1](https://github.com/abdulrahman1s/linux-island/compare/v0.2.0...v0.2.1) (2027-01-01)
+
+### Performance Improvements
+
+* less work per picture, less memory at rest, and a battery saving mode ([be80542](https://github.com/abdulrahman1s/linux-island/commit/be805420360b8b4a3a6c4adde817719adfc2f93f))
+
 # [0.2.0](https://github.com/abdulrahman1s/linux-island/compare/v0.1.0...v0.2.0) (2027-01-01)
 
 ### Bug Fixes
