@@ -21,12 +21,14 @@ pub fn note_id(card: u64) -> Option<u32> {
     card.checked_sub(FIRST)?.try_into().ok()
 }
 
-/// `focused`: do not disturb.
-pub fn wanted(n: &Notification, c: &Config, focused: bool) -> bool {
+/// `focused`: do not disturb. `gaming`: a game is in front.
+pub fn wanted(n: &Notification, c: &Config, focused: bool, gaming: bool) -> bool {
     // The island has its own for these.
     let own = n.system_level
         || n.app == "niri" && c.enable_screenshot && n.summary.starts_with("Screenshot");
-    !own && (!focused || c.allow_notifications_when_focused || n.urgency == Urgency::Critical)
+    let quiet = focused && !c.allow_notifications_when_focused
+        || gaming && !c.allow_notifications_when_gaming;
+    !own && (!quiet || n.urgency == Urgency::Critical)
 }
 
 /// For how many seconds.
@@ -131,20 +133,33 @@ mod tests {
     fn respects_do_not_disturb_and_own_events() {
         let c = Config::default();
         let mut n = note();
-        assert!(wanted(&n, &c, false));
-        assert!(!wanted(&n, &c, true));
+        assert!(wanted(&n, &c, false, false));
+        assert!(!wanted(&n, &c, true, false));
         n.urgency = Urgency::Critical;
-        assert!(wanted(&n, &c, true));
+        assert!(wanted(&n, &c, true, false));
         assert_eq!(stays(&n, &c), 30.);
         n.system_level = true;
-        assert!(!wanted(&n, &c, false));
+        assert!(!wanted(&n, &c, false, false));
         let n = Notification {
             app: "niri".into(),
             summary: "Screenshot captured".into(),
             timeout: Some(0.),
             ..note()
         };
-        assert!(!wanted(&n, &c, false));
+        assert!(!wanted(&n, &c, false, false));
         assert_eq!(stays(&n, &c), c.notification_duration);
+    }
+
+    #[test]
+    fn a_game_can_keep_them_away() {
+        let mut c = Config::default();
+        let mut n = note();
+        assert!(wanted(&n, &c, false, true), "unless the user wants it");
+        c.allow_notifications_when_gaming = false;
+        assert!(wanted(&n, &c, false, false) && !wanted(&n, &c, false, true));
+        c.allow_notifications_when_focused = true;
+        assert!(!wanted(&n, &c, true, true), "each for itself");
+        n.urgency = Urgency::Critical;
+        assert!(wanted(&n, &c, false, true));
     }
 }

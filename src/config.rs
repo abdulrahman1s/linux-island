@@ -445,6 +445,8 @@ settings! {
     notifications: Notifications = Notifications::Mirror;
     notification_duration: f64 = 5., 2 to 10 step 1;
     allow_notifications_when_focused: bool = false;
+    /// While the window of a game has the focus.
+    allow_notifications_when_gaming: bool = true;
 
     // Privacy
     show_microphone_use: bool = true;

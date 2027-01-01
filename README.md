@@ -122,6 +122,9 @@ They change the volume and the brightness themselves, so these replace the binds
 
 Open them with a right click on the island, or start `linux-island-settings`. Changes show at once.
 
+For games, *Hide while gaming* is under General, and *Also while gaming* under Notifications. Games are found by themselves: those of
+Steam, Lutris and others, and what runs in gamescope or GameMode.
+
 ### Other programs
 
 Steam and browsers need no setup: Brave, Chrome, Chromium, Edge, Vivaldi, Opera, Helium, Firefox, LibreWolf, Zen, Waterfox and Floorp.

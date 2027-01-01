@@ -783,11 +783,19 @@ impl Desktop {
 
     fn hear_app(&mut self, news: News) {
         let window = self.niri.focused.as_ref().map(|w| w.app_id.as_str());
-        if let Some(card) = self.apps.hear(news, &self.config, window) {
+        let quiet = self.gaming() && !self.config.allow_notifications_when_gaming;
+        if let Some(card) = self.apps.hear(news, &self.config, window)
+            && !quiet
+        {
             let stays = self.config.notification_duration;
             self.each(|island| island.show_card(card.clone(), stays));
         }
         self.send_apps();
+    }
+
+    /// The user plays now. One whose window is somewhere behind does not count.
+    fn gaming(&self) -> bool {
+        self.niri.focused.as_ref().is_some_and(|w| w.game)
     }
 
     fn send_apps(&mut self) {
@@ -853,7 +861,8 @@ impl Desktop {
                 if let Some(focus) = &self.services.focus {
                     focus.check();
                 }
-                if notes::wanted(&note, &self.config, self.notices.focused())
+                let (focused, gaming) = (self.notices.focused(), self.gaming());
+                if notes::wanted(&note, &self.config, focused, gaming)
                     && let Some(panel) = self.panels.first()
                 {
                     let (wide, _) = panel.island.expanded_size();

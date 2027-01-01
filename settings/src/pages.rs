@@ -76,7 +76,8 @@ fn general(store: &Rc<Store>) -> gtk::Box {
     card.switch("hide_while_in_fullscreen");
     card.switch("hide_while_in_mission_control")
         .info("info-hide-while-in-mission-control");
-    card.switch("hide_while_gaming");
+    card.switch("hide_while_gaming")
+        .info("info-hide-while-gaming");
     card.switch("force_simulated_notch");
     displays(&card);
 
@@ -442,6 +443,8 @@ fn notifications(store: &Rc<Store>) -> gtk::Box {
         .only_if(|c| c.notifications != Notifications::Off);
     card.switch("allow_notifications_when_focused")
         .only_if(|c| c.notifications != Notifications::Off);
+    card.switch("allow_notifications_when_gaming")
+        .info("info-allow-notifications-when-gaming");
     page.column
 }
 
