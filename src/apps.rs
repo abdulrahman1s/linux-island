@@ -430,6 +430,7 @@ fn empty(app: &'static str, id: u64) -> Card {
         progress: None,
         ends: Default::default(),
         buttons: Vec::new(),
+        rows: Vec::new(),
     }
 }
 

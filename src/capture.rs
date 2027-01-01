@@ -25,8 +25,8 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use pulseaudio::protocol::{
-    Command as Call, Props, SourceInfo, SourceInfoList, SourceOutputInfo, SourceOutputInfoList,
-    SubscriptionMask,
+    ClientInfo, ClientInfoList, Command as Call, Props, SourceInfo, SourceInfoList,
+    SourceOutputInfo, SourceOutputInfoList, SubscriptionMask,
 };
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
@@ -49,11 +49,30 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// udev needs a moment to describe a new device.
 const PLUGGED: Duration = Duration::from_secs(1);
 
-/// Names of programs, sorted. Empty means not in use.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct User {
+    /// `?` if it has none.
+    pub name: String,
+    /// Only if it is that for sure: programs in a sandbox have other numbers for themselves.
+    pub process: Option<u32>,
+}
+
+/// Programs, sorted by their names. Empty means not in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
-    pub microphone: Vec<String>,
-    pub camera: Vec<String>,
+    pub microphone: Vec<User>,
+    pub camera: Vec<User>,
+    /// Who gets the screen, by the numbers of [`Cast`]. Those who are not known are not there.
+    pub screen: BTreeMap<u64, User>,
+}
+
+/// Something to find the program of. Empty: niri knows neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub id: u64,
+    pub process: Option<u32>,
+    /// Of PipeWire.
+    pub node: Option<u32>,
 }
 
 struct Shared {
@@ -63,8 +82,9 @@ struct Shared {
     /// Of the microphone.
     writer: Option<Writer>,
     thread: Option<Thread>,
-    /// The thread of the camera ends when this is closed.
+    /// The thread of the camera ends when this is closed, and looks at `casts` for each byte.
     alive: Option<UnixStream>,
+    casts: Vec<Cast>,
 }
 
 impl Shared {
@@ -90,6 +110,20 @@ impl Shared {
 
 /// Ends the threads when dropped.
 pub struct Handle(Arc<Mutex<Shared>>);
+
+impl Handle {
+    /// The screen goes to somebody in these ways now.
+    pub fn casts(&self, casts: Vec<Cast>) {
+        let mut shared = lock(&self.0);
+        if shared.casts == casts {
+            return;
+        }
+        shared.casts = casts;
+        if let Some(mut alive) = shared.alive.as_ref() {
+            let _ = alive.write_all(&[0]);
+        }
+    }
+}
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -117,6 +151,7 @@ fn start_at(
         writer: None,
         thread: None,
         alive: Some(alive),
+        casts: Vec::new(),
     }));
     // From here on an error ends what has started.
     let handle = Handle(shared.clone());
@@ -133,6 +168,8 @@ fn start_at(
         inotify: inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?,
         holders: Vec::new(),
         graph: None,
+        casts: Vec::new(),
+        processes: HashMap::new(),
         steady: Steady::default(),
         names: Names::default(),
     };
@@ -218,13 +255,17 @@ fn follow(mut link: Link, shared: &Mutex<Shared>, steady: &mut Steady) -> Result
     link.reply()?;
     let mut names = Names::default();
     let mut current = BTreeSet::new();
+    let mut processes = HashMap::new();
     let mut streams = SourceOutputInfoList::new();
+    let mut clients = ClientInfoList::new();
     // The numbers of the open questions.
-    let (mut outputs, mut sources) = (Some(link.send(&Call::GetSourceOutputInfoList)?), None);
+    let (mut owners, mut sources) = (None, None);
+    let mut outputs = Some(link.send(&Call::GetSourceOutputInfoList)?);
     let mut again = false;
     loop {
         let now = Instant::now();
         if let Some(new) = steady.update(&current, now) {
+            let new = users(new, &processes);
             lock(shared).change(|s| s.microphone = new);
         }
         if let Some(next) = steady.next()
@@ -240,8 +281,13 @@ fn follow(mut link: Link, shared: &Mutex<Shared>, steady: &mut Steady) -> Result
                 if streams.is_empty() {
                     current.clear();
                 } else {
-                    sources = Some(link.send(&Call::GetSourceInfoList)?);
+                    owners = Some(link.send(&Call::GetClientInfoList)?);
                 }
+            }
+            Message::Reply(n) if owners == Some(n) => {
+                owners = None;
+                clients = link.parse()?;
+                sources = Some(link.send(&Call::GetSourceInfoList)?);
             }
             Message::Reply(n) if sources == Some(n) => {
                 sources = None;
@@ -249,21 +295,54 @@ fn follow(mut link: Link, shared: &Mutex<Shared>, steady: &mut Steady) -> Result
                 current = streams
                     .iter()
                     .filter(|s| records(s, &all))
-                    .map(|s| names.find(&|key| text(&s.props, key)))
+                    .map(|s| {
+                        let name = names.find(&|key| text(&s.props, key));
+                        processes.insert(name.clone(), recorder(s, &clients));
+                        name
+                    })
                     .collect();
             }
             Message::Failed(n) => {
                 // The next change asks again.
+                owners = owners.filter(|o| *o != n);
                 outputs = outputs.filter(|o| *o != n);
                 sources = sources.filter(|s| *s != n);
             }
             _ => {}
         }
-        if again && outputs.is_none() && sources.is_none() {
+        if again && outputs.is_none() && owners.is_none() && sources.is_none() {
             again = false;
             outputs = Some(link.send(&Call::GetSourceOutputInfoList)?);
         }
     }
+}
+
+fn users(names: Vec<String>, processes: &HashMap<String, Option<u32>>) -> Vec<User> {
+    let user = |name: String| User {
+        process: processes.get(&name).copied().flatten(),
+        name,
+    };
+    names.into_iter().map(user).collect()
+}
+
+/// The one that a program with sound says it is, if there is such a process.
+fn process(get: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
+    let id: u32 = get("application.process.id")?.parse().ok()?;
+    let own = program(&Path::new("/proc").join(id.to_string()));
+    let same = !own.is_empty() && own == get("application.process.binary")?;
+    // Of a program that says nothing there is only the server.
+    (same && !is_server(&own)).then_some(id)
+}
+
+/// Programs with PulseAudio say it for the stream, those with PipeWire only for themselves.
+fn recorder(stream: &SourceOutputInfo, clients: &[ClientInfo]) -> Option<u32> {
+    let own = || {
+        let client = clients
+            .iter()
+            .find(|c| Some(c.index) == stream.client_index)?;
+        process(&|key| text(&client.props, key))
+    };
+    process(&|key| text(&stream.props, key)).or_else(own)
 }
 
 /// A time limit of zero would be none.
@@ -519,8 +598,11 @@ struct Watch {
     cameras: fn() -> Vec<Camera>,
     inotify: OwnedFd,
     holders: Vec<Holder>,
-    /// Only while somebody has a camera open.
+    /// Only while somebody has a camera open or gets the screen.
     graph: Option<Graph>,
+    casts: Vec<Cast>,
+    /// Of the users of the camera, by their names.
+    processes: HashMap<String, Option<u32>>,
     steady: Steady,
     names: Names,
 }
@@ -561,7 +643,8 @@ impl Watch {
                     now.duration_since(opened) < PATIENCE || self.holders.iter().any(|h| h.streams);
                 check = asks.then(|| now + if patient { CHECK } else { SLOW_CHECK });
             }
-            if self.holders.is_empty() {
+            let streams = self.casts.iter().any(|c| c.node.is_some());
+            if self.holders.is_empty() && !streams {
                 self.graph = None;
             } else if self.graph.is_none() && retry <= now {
                 // Without PipeWire only the processes count.
@@ -574,13 +657,17 @@ impl Watch {
 
             let current = self.current();
             if let Some(new) = self.steady.update(&current, now) {
+                let new = users(new, &self.processes);
                 lock(&self.shared).change(|s| s.camera = new);
             }
+            let screen = self.screen();
+            lock(&self.shared).change(|s| s.screen = screen);
             let next = [look, scan, check, self.steady.next()];
             let [events, graph] = match self.wait(next.into_iter().flatten().min())? {
                 Some(ready) => ready,
                 None => return Ok(()),
             };
+            self.casts.clone_from(&lock(&self.shared).casts);
             if graph && self.graph.as_mut().is_some_and(|g| g.read().is_err()) {
                 self.graph = None;
                 retry = Instant::now() + RETRY;
@@ -615,7 +702,10 @@ impl Watch {
             Err(e) => return Err(e.into()),
         }
         let ready = |i: usize| fds.get(i).is_some_and(|f| !f.revents().is_empty());
-        Ok((!ready(0)).then(|| [ready(1), ready(2)]))
+        if ready(0) && (&self.ended).read(&mut [0; 64])? == 0 {
+            return Ok(None);
+        }
+        Ok(Some([ready(1), ready(2)]))
     }
 
     /// Whether a video device has come or changed, and whether one was opened or closed.
@@ -653,18 +743,45 @@ impl Watch {
             .collect()
     }
 
+    fn screen(&mut self) -> BTreeMap<u64, User> {
+        let mut found = BTreeMap::new();
+        for cast in &self.casts {
+            let user = match (cast.process, cast.node, &self.graph) {
+                (Some(id), ..) => {
+                    let name = program(&Path::new("/proc").join(id.to_string()));
+                    (!name.is_empty()).then(|| User {
+                        name: self.names.readable(&name),
+                        process: Some(id),
+                    })
+                }
+                (None, Some(node), Some(graph)) => graph.reader(node, &mut self.names),
+                _ => None,
+            };
+            found.extend(user.map(|u| (cast.id, u)));
+        }
+        found
+    }
+
     fn current(&mut self) -> BTreeSet<String> {
-        let (mut users, filters) = self
+        let (found, filters) = self
             .graph
             .as_ref()
             .map(|g| g.users(&mut self.names))
             .unwrap_or_default();
-        for h in &self.holders {
-            if h.streams && !filters.contains(&h.id) {
-                users.insert(self.names.readable(&h.program));
-            }
-        }
-        users
+        let held = self.holders.iter().filter(|h| h.streams);
+        let held: Vec<_> = held
+            .filter(|h| !filters.contains(&h.id))
+            .map(|h| User {
+                name: self.names.readable(&h.program),
+                process: Some(h.id),
+            })
+            .collect();
+        let all = found.into_iter().chain(held);
+        all.map(|u| {
+            self.processes.insert(u.name.clone(), u.process);
+            u.name
+        })
+        .collect()
     }
 }
 
@@ -866,8 +983,38 @@ impl Graph {
         Ok(())
     }
 
+    fn user(&self, node: &Object, names: &mut Names) -> User {
+        let client = node
+            .number("client.id")
+            .and_then(|id| self.objects.get(&id));
+        User {
+            name: names.find(&|key| {
+                let of = |o: &Object| o.props.get(key).cloned();
+                client.and_then(of).or_else(|| of(node))
+            }),
+            process: client.and_then(|c| {
+                // PipeWire has the other one from the kernel. That is the portal, if the portal has
+                // made the connection for the program.
+                let portal = |id: &u32| {
+                    let program = program(&Path::new("/proc").join(id.to_string()));
+                    unwrapped(&program).starts_with("xdg-desktop-portal")
+                };
+                process(&|key| c.props.get(key).cloned())
+                    .or_else(|| c.number("pipewire.sec.pid").filter(|id| !portal(id)))
+            }),
+        }
+    }
+
+    /// The program that gets what comes out of this node.
+    fn reader(&self, node: u32, names: &mut Names) -> Option<User> {
+        let mut links = self.objects.values().filter(|o| o.kind == Kind::Link);
+        let link = links.find(|l| l.number("link.output.node") == Some(node))?;
+        let reader = self.objects.get(&link.number("link.input.node")?)?;
+        Some(self.user(reader, names)).filter(|u| u.name != "?")
+    }
+
     /// The programs that get pictures from a camera, and the processes that only filter them.
-    fn users(&self, names: &mut Names) -> (BTreeSet<String>, HashSet<u32>) {
+    fn users(&self, names: &mut Names) -> (Vec<User>, HashSet<u32>) {
         let cameras = || self.objects.values().filter(|o| o.is_camera());
         // Who reads a camera and offers one is a filter, and its readers are found by themselves.
         let offers: HashSet<_> = cameras().filter_map(|c| c.number("client.id")).collect();
@@ -881,11 +1028,7 @@ impl Graph {
             {
                 return None;
             }
-            let client = id.and_then(|id| self.objects.get(&id));
-            Some(names.find(&|key| {
-                let of = |o: &Object| o.props.get(key).cloned();
-                client.and_then(of).or_else(|| of(node))
-            }))
+            Some(self.user(node, names))
         });
         let processes = offers
             .iter()
@@ -1184,7 +1327,20 @@ mod tests {
             g.message(REGISTRY, 0, &global(id, kind, &all)).unwrap();
         }
         assert!(!g.objects.contains_key(&40));
-        let users = |g: &Graph| g.users(&mut Names::default());
+        let users = |g: &Graph| {
+            let (users, filters) = g.users(&mut Names::default());
+            let names = users.into_iter().map(|u| u.name);
+            (names.collect::<BTreeSet<_>>(), filters)
+        };
+        // Who gets a screen is found in the same way, running or not.
+        let reader = |node| g.reader(node, &mut Names::default());
+        let filter = User {
+            name: "Filter".into(),
+            process: Some(77),
+        };
+        assert_eq!(reader(20), Some(filter));
+        assert_eq!(reader(22).unwrap().process, None);
+        assert_eq!(reader(23), None);
         assert_eq!(users(&g).0, set(&[]));
         let state = |g: &mut Graph, id, state: u32| {
             let proxy = *g.bound.iter().find(|(_, o)| **o == id).unwrap().0;
@@ -1219,6 +1375,10 @@ mod tests {
         g.message(REGISTRY, 0, &[1, 2, 3]).unwrap();
         g.message(REGISTRY, 0, &structure(&[string("x")])).unwrap();
         assert_eq!(Values(&[255; 40]).next(), None);
+    }
+
+    fn names(users: &[User]) -> Vec<&str> {
+        users.iter().map(|u| u.name.as_str()).collect()
     }
 
     fn next(got: &Receiver<State>) -> State {
@@ -1321,7 +1481,7 @@ mod tests {
         };
         let begin = Instant::now();
         cork(&mut link, false);
-        assert_eq!(next(&got).microphone, ["Xyz"]);
+        assert_eq!(names(&next(&got).microphone), ["Xyz"]);
         eprintln!("microphone: on after {:?}", begin.elapsed());
         let begin = Instant::now();
         cork(&mut link, true);
@@ -1340,7 +1500,9 @@ mod tests {
             &server,
             &format!("pw-record --target mic {}", file.display()),
         );
-        assert_eq!(next(&got).microphone, ["pw-record"]);
+        let one = next(&got).microphone;
+        assert_eq!(names(&one), ["pw-record"]);
+        assert_eq!(one[0].process, Some(recorder.0.id()));
         quiet(&got, Duration::from_millis(400));
         let before = wakes("microphone");
         quiet(&got, Duration::from_secs(2));
@@ -1364,7 +1526,7 @@ mod tests {
             &server,
             &format!("pw-record --target clean {}", file.display()),
         );
-        assert_eq!(next(&got).microphone, ["pw-record"]);
+        assert_eq!(names(&next(&got).microphone), ["pw-record"]);
         drop(recorder);
         assert!(next(&got).microphone.is_empty());
         drop(filter);
@@ -1421,14 +1583,18 @@ mod tests {
         let begin = Instant::now();
         let at = map();
         let own = super::program(Path::new("/proc/self"));
-        assert_eq!(next(&got).camera, std::slice::from_ref(&own));
+        let user = User {
+            name: own.clone(),
+            process: Some(std::process::id()),
+        };
+        assert_eq!(next(&got).camera, [user]);
         eprintln!("camera: on after {:?}", begin.elapsed());
         let begin = Instant::now();
         unmap(at);
         assert!(next(&got).camera.is_empty());
         eprintln!("camera: off after {:?}", begin.elapsed());
         let at = map();
-        assert_eq!(next(&got).camera, [own]);
+        assert_eq!(names(&next(&got).camera), [own.as_str()]);
         let begin = Instant::now();
         drop(file);
         assert!(next(&got).camera.is_empty());
@@ -1480,14 +1646,14 @@ mod tests {
         let reader = read("cam");
         quiet(&got, Duration::from_secs(2));
         let _open = File::open("/dev/full").unwrap();
-        assert_eq!(next(&got).camera, ["gst-launch-1.0"]);
+        assert_eq!(names(&next(&got).camera), ["gst-launch-1.0"]);
         drop(reader);
         assert!(next(&got).camera.is_empty());
 
         let filter = offer("pipewiresrc target-object=cam ! video/x-raw", "better");
         quiet(&got, Duration::from_secs(2));
         let reader = read("better");
-        assert_eq!(next(&got).camera, ["gst-launch-1.0"]);
+        assert_eq!(names(&next(&got).camera), ["gst-launch-1.0"]);
         // The stream has to be that of the reader.
         drop(reader);
         assert!(next(&got).camera.is_empty());

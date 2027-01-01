@@ -12,11 +12,14 @@ use crate::diary::Diary;
 use crate::draw::Painter;
 use crate::gpu::{Gpu, Target};
 use crate::icons::Icon;
-use crate::island::{Action, Control, Hud, HudKind, Island, Live, Motion, Options, Place, SURFACE};
+use crate::island::{
+    Action, Control, Hud, HudKind, Island, Live, Motion, Options, Place, Rect, SURFACE,
+};
 use crate::keys::Keys;
 use crate::notices::{self, Notices};
 use crate::notify::{self, Notification, Reason};
 use crate::player::Player;
+use crate::privacy::{self, Sensor, Using};
 use crate::shots;
 use crate::{browser, i18n, notes, obs, prayer, raise, steam, torrents};
 use crate::{
@@ -94,7 +97,7 @@ struct Panel {
     scrolls: bool,
     drawn: f64,
     dirty: bool,
-    input: [i32; 4],
+    input: [[i32; 4]; 2],
 }
 
 struct Desktop {
@@ -133,6 +136,7 @@ struct Desktop {
     capture: Option<capture::Handle>,
     /// Who uses the microphone and the camera.
     captured: capture::State,
+    privacy: privacy::Log,
     apps: Apps,
     app_services: HashMap<&'static str, AppService>,
     /// The setting that qBittorrent's service was started with.
@@ -277,6 +281,7 @@ pub fn run(given: Given, font: &str, player: Player) -> Result<()> {
         prayer: None,
         capture: None,
         captured: capture::State::default(),
+        privacy: privacy::Log::default(),
         apps: Apps::default(),
         app_services: HashMap::new(),
         torrents_key: String::new(),
@@ -657,11 +662,13 @@ impl Desktop {
 
     fn set_up_capture(&mut self) {
         let c = &self.config;
-        let wanted = (c.show_microphone_use || c.show_camera_use) && !self.player.is_demo();
+        let any = c.show_microphone_use || c.show_camera_use || c.show_screen_recording;
+        let wanted = any && !self.player.is_demo();
         if !wanted {
             self.capture = None;
             self.captured = capture::State::default();
         } else if self.capture.is_none() {
+            self.privacy.starts(Timestamp::now());
             self.capture = follow(&self.handle, capture::start, |desktop, state| {
                 desktop.captured = state;
                 desktop.send_niri();
@@ -1050,15 +1057,59 @@ impl Desktop {
             }
             card::Sort::App(_) => self.act_on_app(button),
             card::Sort::Note => self.act_on_note(button, qh),
+            // Its rows are windows.
+            card::Sort::Privacy => {}
         }
+    }
+
+    /// Keeps the list of who uses what.
+    fn look_who_records(&mut self) -> Option<card::Card> {
+        let (now, c) = (Timestamp::now(), &self.config);
+        let of = |users: &[capture::User]| users.iter().map(Using::of).collect();
+        let casts = self.niri.casts.iter().map(|cast| Using {
+            key: cast.id.to_string(),
+            user: self
+                .captured
+                .screen
+                .get(&cast.id)
+                .cloned()
+                .unwrap_or_default(),
+            part: cast.part,
+        });
+        for (sensor, shown, users) in [
+            (
+                Sensor::Microphone,
+                c.show_microphone_use,
+                of(&self.captured.microphone),
+            ),
+            (Sensor::Camera, c.show_camera_use, of(&self.captured.camera)),
+            (Sensor::Screen, c.show_screen_recording, casts.collect()),
+        ] {
+            if shown {
+                self.privacy.follow(sensor, users, now);
+            } else {
+                self.privacy.forget(sensor);
+            }
+        }
+        if let Some(capture) = &self.capture {
+            let cast = |c: &niri::Cast| capture::Cast {
+                id: c.id,
+                process: c.process,
+                node: c.node,
+            };
+            capture.casts(self.niri.casts.iter().map(cast).collect());
+        }
+        let (customs, zone) = (agenda::Customs::here(), jiff::tz::TimeZone::system());
+        self.privacy.card(now, customs, &zone)
     }
 
     /// What the windows and recordings of niri mean for each island.
     fn send_niri(&mut self) {
+        let privacy = self.look_who_records();
         let live = Live {
             microphone: !self.captured.microphone.is_empty() && self.config.show_microphone_use,
             camera: !self.captured.camera.is_empty() && self.config.show_camera_use,
-            screen: self.niri.casting && self.config.show_screen_recording,
+            screen: !self.niri.casts.is_empty() && self.config.show_screen_recording,
         };
         let track = self.player.track();
         for p in &mut self.panels {
@@ -1071,6 +1122,7 @@ impl Desktop {
             let hidden = niri::hidden(&self.niri, &self.config, &p.name, shape, track, false);
             p.island.hide(hidden);
             p.island.set_live(live);
+            p.island.set_privacy(privacy.clone());
             p.dirty = true;
         }
     }
@@ -1118,6 +1170,11 @@ impl Desktop {
             Action::Settings => self.settings(qh),
             Action::Card(sort, button) => self.act_on_card(sort, button, qh),
             Action::CardGone(_) => self.sweep_notes(),
+            Action::Window(process) => {
+                let parents = std::iter::successors(Some(process), |p| notify::parent(*p));
+                raise::window(Vec::new(), parents.take(8).collect());
+                self.each(Island::close);
+            }
             Action::DismissEvent => {
                 match self.prayer {
                     Some(_) => self.prayer_gone = self.prayer,
@@ -1237,18 +1294,23 @@ impl Desktop {
         p.drawn = now;
         p.dirty = false;
 
-        let r = p.island.input();
-        let input = [
-            (f64::from(SURFACE.0) / 2. + r.x).floor() as i32,
-            0,
-            r.w.ceil() as i32,
-            (r.y + r.h).ceil() as i32,
-        ];
+        let place = |r: Rect| {
+            [
+                (f64::from(SURFACE.0) / 2. + r.x).floor() as i32,
+                0,
+                r.w.ceil() as i32,
+                (r.y + r.h).ceil() as i32,
+            ]
+        };
+        let live = p.island.live_input().map(place);
+        let input = [place(p.island.input()), live.unwrap_or_default()];
         let surface = p.layer.wl_surface();
         if input != p.input {
             p.input = input;
             let region = Region::new(&self.compositor)?;
-            region.add(input[0], input[1], input[2], input[3]);
+            for [x, y, w, h] in input {
+                region.add(x, y, w, h);
+            }
             surface.set_input_region(Some(region.wl_region()));
         }
         if p.motion == Motion::Full {
@@ -1383,7 +1445,7 @@ impl Desktop {
             scrolls: false,
             drawn: 0.,
             dirty: true,
-            input: [0; 4],
+            input: Default::default(),
         });
     }
 }

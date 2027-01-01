@@ -131,3 +131,21 @@ obs-stop = Stop
 obs-save-replay = Save replay
 obs-recorded = Recording saved
 obs-replay-saved = Replay saved
+
+# Who uses the microphone, the camera or the screen
+privacy-now = In use now
+# More than fit.
+privacy-now-more = In use now · { $shown } of { $count }
+privacy-recent = Used recently
+privacy-microphone = Microphone
+privacy-camera = Camera
+privacy-screen = Screen
+privacy-display = Whole screen
+privacy-window = One window
+# $what is one of those above, and $time a time of the day.
+privacy-since = { $what } · since { $time }
+# It was already in use when the island started.
+privacy-since-early = { $what } · since { $time } or earlier
+privacy-past = { $what } · { $from } – { $until }
+privacy-past-short = { $what } · { $time }
+privacy-unknown = Unknown app

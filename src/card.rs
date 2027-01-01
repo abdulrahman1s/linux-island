@@ -1,7 +1,10 @@
 //! Something with a picture, a text and buttons that the expanded island shows instead of the
-//! player: a screenshot, what another app does, or a notification.
+//! player: a screenshot, what another app does, a notification, or who uses the microphone.
 
+use crate::agenda::Customs;
 use crate::island::{Artwork, Options, Rect};
+use crate::privacy::Sensor;
+use jiff::Timestamp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sort {
@@ -9,6 +12,8 @@ pub enum Sort {
     /// Of this one of `config::APPS`.
     App(&'static str),
     Note,
+    /// A list, without anything else.
+    Privacy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,19 +59,54 @@ impl Clock {
     }
 
     pub fn text(self, now: f64) -> String {
-        let s = self.seconds(now) as u64;
-        let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-        if h > 0 {
-            format!("{h}:{m:02}:{s:02}")
-        } else {
-            format!("{m}:{s:02}")
-        }
+        length(self.seconds(now))
     }
 
     /// When the text is another one.
     pub fn next(self, now: f64) -> Option<f64> {
         let part = self.seconds(now).fract();
         self.runs.then_some(now + 1. - part + 1e-3)
+    }
+}
+
+fn length(seconds: f64) -> String {
+    let s = seconds as u64;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// A program that uses something, or has used it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub sensor: Sensor,
+    pub name: String,
+    pub text: String,
+    pub since: Timestamp,
+    pub until: Option<Timestamp>,
+    /// A click shows its window.
+    pub process: Option<u32>,
+    pub customs: Customs,
+}
+
+impl Row {
+    /// By the clock on the wall, so that the time in which the computer sleeps counts.
+    pub fn seconds(&self, now: Timestamp) -> f64 {
+        let end = self.until.unwrap_or(now);
+        end.duration_since(self.since).as_secs_f64().max(0.)
+    }
+
+    pub fn length(&self, now: Timestamp) -> String {
+        self.customs.digits(&length(self.seconds(now)))
+    }
+
+    /// In how many seconds the length is another one.
+    pub fn changes_in(&self, now: Timestamp) -> Option<f64> {
+        let part = self.seconds(now).fract();
+        self.until.is_none().then_some(1. - part + 1e-3)
     }
 }
 
@@ -90,15 +130,20 @@ pub struct Card {
     pub progress: Option<f64>,
     pub ends: [String; 2],
     pub buttons: Vec<Face>,
+    pub rows: Vec<Row>,
 }
 
 /// More buttons than this do not fit.
 pub const BUTTONS: usize = 4;
+pub const ROWS: usize = 5;
+/// Of a card: its buttons or its rows.
+pub const TARGETS: usize = if BUTTONS > ROWS { BUTTONS } else { ROWS };
 
 pub const LINE: f64 = 17.;
 const SIDE: f64 = 18.;
 const SMALL_PICTURE: f64 = 44.;
 const ROW: f64 = 30.;
+const LIST_ROW: f64 = 37.;
 const GAP: f64 = 8.;
 
 /// Where its parts are, for a text that goes from left to right.
@@ -110,10 +155,30 @@ pub struct Places {
     pub text: Rect,
     pub bar: Rect,
     pub buttons: Vec<Rect>,
+    pub rows: Vec<Rect>,
     pub height: f64,
 }
 
 impl Card {
+    pub fn empty(sort: Sort, id: u64) -> Self {
+        Self {
+            sort,
+            id,
+            picture: None,
+            mark: Mark::default(),
+            clock: None,
+            aspect: 1.,
+            over: String::new(),
+            title: String::new(),
+            text: String::new(),
+            lines: 0,
+            progress: None,
+            ends: Default::default(),
+            buttons: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+
     /// Beside the notch it has a text, not a ring: how long something runs, or how much has come if
     /// nobody knows how much there is.
     pub fn has_side_text(&self) -> bool {
@@ -133,8 +198,18 @@ impl Card {
             text: none,
             bar: none,
             buttons: Vec::new(),
+            rows: Vec::new(),
             height: 0.,
         };
+        if self.sort == Sort::Privacy {
+            p.title = Rect::new(left, y, wide, 18.);
+            y += 18. + 5.;
+            p.rows = (0..self.rows.len())
+                .map(|i| Rect::new(left - 6., y + i as f64 * LIST_ROW, wide + 12., LIST_ROW))
+                .collect();
+            p.height = y + self.rows.len() as f64 * LIST_ROW + 9.;
+            return p;
+        }
         if self.sort == Sort::Screenshot {
             // As large as it can be.
             let (most_w, most_h) = (wide, 132.);
@@ -203,6 +278,7 @@ mod tests {
             progress: Some(0.5),
             ends: Default::default(),
             buttons: vec![Face::Sign(Sign::Edit); BUTTONS],
+            rows: Vec::new(),
         };
         for sort in [Sort::Note, Sort::App("steam"), Sort::Screenshot] {
             let card = Card {
@@ -221,6 +297,36 @@ mod tests {
             assert!(bottom(p.buttons[3]) < p.height);
             assert!(p.buttons[3].right() <= 345. / 2. - SIDE + 0.01);
         }
+    }
+
+    #[test]
+    fn a_full_list_fits() {
+        let row = Row {
+            sensor: Sensor::Camera,
+            name: "x".into(),
+            text: "x".into(),
+            since: Timestamp::UNIX_EPOCH,
+            until: None,
+            process: None,
+            customs: Customs::of("ar_EG"),
+        };
+        let card = Card {
+            rows: vec![row.clone(); ROWS],
+            ..Card::empty(Sort::Privacy, 0)
+        };
+        for notch in [(165., 33.), (185., 40.)] {
+            let o = Options {
+                notch,
+                ..Options::default()
+            };
+            let p = card.places(&o, 345.);
+            assert!(p.height < f64::from(SURFACE.1) - 32., "{}", p.height);
+            assert!(p.title.y + p.title.h <= p.rows[0].y);
+            assert!(p.rows[4].y + LIST_ROW < p.height);
+        }
+        let now = Timestamp::from_millisecond(61_250).unwrap();
+        assert_eq!(row.length(now), "١:٠١");
+        assert!((row.changes_in(now).unwrap() - 0.751).abs() < 1e-6);
     }
 
     #[test]

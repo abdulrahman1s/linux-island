@@ -3,34 +3,29 @@
 
 use super::{AMBER, GREEN, ROSE, fill, layer, opaque, scaled, stroke};
 use crate::i18n;
-use crate::island::Island;
+use crate::island::{Island, LIVE_ROOM};
+use crate::privacy::Sensor;
 use skia_safe::{Canvas, Color, PaintCap, PathBuilder, RRect, Rect as SkRect};
-
-const GAP: f64 = 5.;
-const ROOM: f64 = 15.;
 
 /// Its place comes out from behind the island, so it is drawn first.
 pub fn draw(canvas: &Canvas, island: &Island) {
-    let out = island.live_out.get();
-    if out < 0.002 {
+    let Some(place) = island.live_at() else {
         return;
-    }
-    let o = &island.options;
-    let (w, _, x) = island.size();
-    let high = o.or(22., 19.5_f64.min(o.notch.1));
-    let middle = o.notch.1 / 2.;
+    };
+    let out = island.live_out.get();
+    let (wide, high) = (place.w, place.h);
+    let (x, y) = place.middle();
     let marks = island.live_marks.each_ref().map(|m| m.get().max(0.));
     let inside = marks.iter().sum::<f64>().max(1.);
-    let wide = high + (inside - 1.) * ROOM;
     let side = if i18n::language().right_to_left {
         -1.
     } else {
         1.
     };
-    let edge = w / 2. * island.scale().0 + side * x;
-    let from = edge + GAP * out - wide * (1. - out);
     canvas.save();
-    canvas.translate(((side * (from + wide / 2.)) as f32, middle as f32));
+    canvas.translate((x as f32, y as f32));
+    let touch = island.live_touch.get() as f32;
+    canvas.scale((touch, touch));
     let shape = SkRect::from_xywh(
         (-wide / 2.) as f32,
         (-high / 2.) as f32,
@@ -42,7 +37,7 @@ pub fn draw(canvas: &Canvas, island: &Island) {
         RRect::new_rect_xy(shape, radius, radius),
         &fill(Color::BLACK),
     );
-    let mut at = -inside / 2. * ROOM;
+    let mut at = -inside / 2. * LIVE_ROOM;
     for (mark, draw) in marks.into_iter().zip([microphone, camera, recording]) {
         let s = mark.min(1.2);
         canvas.save();
@@ -51,14 +46,23 @@ pub fn draw(canvas: &Canvas, island: &Island) {
             (mark * out).clamp(0., 1.),
             4. * (1. - mark).clamp(0., 1.),
             || {
-                canvas.translate(((side * (at + ROOM * mark / 2.)) as f32, 0.));
+                canvas.translate(((side * (at + LIVE_ROOM * mark / 2.)) as f32, 0.));
                 scaled(canvas, (0., 0.), (s, s), || draw(canvas));
             },
         );
         canvas.restore();
-        at += ROOM * mark;
+        at += LIVE_ROOM * mark;
     }
     canvas.restore();
+}
+
+/// The symbol of one, around the middle.
+pub fn symbol(canvas: &Canvas, sensor: Sensor) {
+    match sensor {
+        Sensor::Microphone => microphone(canvas),
+        Sensor::Camera => camera(canvas),
+        Sensor::Screen => recording(canvas),
+    }
 }
 
 fn microphone(canvas: &Canvas) {

@@ -26,7 +26,7 @@ With a notch or without one. In English and Arabic.
 | **Screenshots** | Look at a new one, edit, copy or delete it |
 | **Calendar and weather** | The next event with a button to join the meeting, a week or month view |
 | **Prayer times** | Calculated on your computer, for the place you choose |
-| **Privacy** | A sign while the microphone, the camera or a screen recording is on |
+| **Privacy** | A sign while the microphone, the camera or a screen recording is on. Click it to see which apps use them, since when and for how long |
 | **Desktop** | Workspaces, keyboard language, and a tick when you copy something |
 | **Lock screen** | The island as your lock screen, with the player and small widgets. Off until you want it |
 

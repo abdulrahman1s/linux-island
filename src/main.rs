@@ -34,6 +34,7 @@ mod player;
 mod pods;
 mod power;
 mod prayer;
+mod privacy;
 mod raise;
 mod render;
 mod screen;

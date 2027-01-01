@@ -73,6 +73,7 @@ pub fn card(path: &Path) -> Result<Card> {
         progress: None,
         ends: Default::default(),
         buttons: BUTTONS.map(Face::Sign).into(),
+        rows: Vec::new(),
     })
 }
 

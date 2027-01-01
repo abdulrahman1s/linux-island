@@ -146,3 +146,18 @@ obs-stop = إيقاف
 obs-save-replay = حفظ الإعادة
 obs-recorded = حُفظ التسجيل
 obs-replay-saved = حُفظت الإعادة
+
+# من يستخدم الميكروفون أو الكاميرا أو الشاشة
+privacy-now = قيد الاستخدام الآن
+privacy-now-more = قيد الاستخدام الآن · { $shown } من { $count }
+privacy-recent = استُخدم مؤخرًا
+privacy-microphone = الميكروفون
+privacy-camera = الكاميرا
+privacy-screen = الشاشة
+privacy-display = الشاشة كاملة
+privacy-window = نافذة واحدة
+privacy-since = { $what } · منذ { $time }
+privacy-since-early = { $what } · منذ { $time } أو قبل ذلك
+privacy-past = { $what } · { $from } – { $until }
+privacy-past-short = { $what } · { $time }
+privacy-unknown = تطبيق غير معروف

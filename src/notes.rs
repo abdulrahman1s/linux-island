@@ -77,6 +77,7 @@ pub fn card(n: &Notification, wide: f64, count: impl Fn(&str, usize, f64) -> usi
         text,
         progress: None,
         ends: Default::default(),
+        rows: Vec::new(),
         buttons: buttons(n)
             .map(|(_, label)| Face::Text(label.clone()))
             .collect(),

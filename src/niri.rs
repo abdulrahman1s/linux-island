@@ -10,7 +10,7 @@
 //! fullscreen does not count, as the window does not cover the display.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     ffi::OsStr,
     io::{BufRead, BufReader, Write},
     net::Shutdown,
@@ -28,6 +28,7 @@ use crate::{
     audio::{LONGEST_RETRY, lock},
     config::{Config, ShowOn},
     mpris::Track,
+    privacy::Part,
     screen::is_built_in,
 };
 
@@ -81,12 +82,23 @@ pub enum News {
 pub struct State {
     /// On all displays at once.
     pub overview: bool,
-    /// The screen or a window is shared or recorded. One that pauses goes on.
-    pub casting: bool,
+    /// How the screen or a window is shared or recorded. One that pauses goes on.
+    pub casts: Vec<Cast>,
     /// The displays (`eDP-1`) whose visible workspace shows a fullscreen window.
     pub fullscreen: BTreeSet<String>,
     /// `None` on an empty workspace.
     pub focused: Option<Focused>,
+}
+
+/// The screen is recorded or shared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cast {
+    pub id: u64,
+    pub part: Part,
+    /// Who gets it, if niri knows.
+    pub process: Option<u32>,
+    /// Of PipeWire, where the one who gets it can be found.
+    pub node: Option<u32>,
 }
 
 /// The window in front: the active one of the workspace with the focus. It stays the same while a
@@ -335,9 +347,9 @@ struct Model {
     overview: bool,
     layouts: Vec<String>,
     layout: usize,
-    /// By the number of the stream, whether it runs.
-    casts: HashMap<u64, bool>,
-    casting: bool,
+    /// By the number of the stream, and whether it has run. Sharing begins then, not while the user
+    /// still chooses what to share.
+    casts: BTreeMap<u64, (Cast, bool)>,
     /// Since the last time, with the number of a workspace.
     news: Vec<(Option<u64>, News)>,
     sizes: HashMap<String, (f64, f64)>,
@@ -444,34 +456,41 @@ impl Model {
             }
             // Only at the start.
             "CastsChanged" => {
-                self.casts = e
-                    .get("casts")?
-                    .as_array()?
-                    .iter()
-                    .filter_map(cast)
-                    .collect();
-                self.casting = self.casts.values().any(|runs| *runs);
+                self.casts.clear();
+                for c in e.get("casts")?.as_array()? {
+                    self.cast(c);
+                }
             }
             "CastStartedOrChanged" => {
-                self.casts.extend(cast(e.get("cast")?));
-                self.check_casts();
+                self.cast(e.get("cast")?);
             }
             "CastStopped" => {
                 self.casts.remove(&e.get("stream_id")?.as_u64()?);
-                self.check_casts();
             }
             _ => {}
         }
         Some(())
     }
 
-    /// Sharing begins when a stream runs, not while the user still chooses what to share.
-    fn check_casts(&mut self) {
-        self.casting = if self.casting {
-            !self.casts.is_empty()
-        } else {
-            self.casts.values().any(|runs| *runs)
+    fn cast(&mut self, c: &Value) -> Option<()> {
+        let (id, runs) = (c["stream_id"].as_u64()?, c["is_active"].as_bool()?);
+        let number = |key: &str| c[key].as_u64()?.try_into().ok();
+        let target = &c["target"];
+        let new = Cast {
+            id,
+            part: if target.get("Output").is_some() {
+                Part::Display
+            } else if target.get("Window").is_some() {
+                Part::Window
+            } else {
+                Part::Any
+            },
+            process: number("pid"),
+            node: number("pw_node_id"),
         };
+        let ran = self.casts.get(&id).is_some_and(|(_, ran)| *ran);
+        self.casts.insert(id, (new, ran || runs));
+        Some(())
     }
 
     fn tell_workspace(&mut self, id: u64) {
@@ -546,7 +565,12 @@ impl Model {
         });
         State {
             overview: self.overview,
-            casting: self.casting,
+            casts: self
+                .casts
+                .values()
+                .filter(|(_, ran)| *ran)
+                .map(|(cast, _)| cast.clone())
+                .collect(),
             fullscreen: fullscreen.collect(),
             focused,
         }
@@ -595,10 +619,6 @@ fn switched(old: &HashMap<u64, Workspace>, new: &HashMap<u64, Workspace>) -> Vec
         .collect();
     found.sort_unstable();
     found
-}
-
-fn cast(c: &Value) -> Option<(u64, bool)> {
-    Some((c["stream_id"].as_u64()?, c["is_active"].as_bool()?))
 }
 
 fn workspace(w: &Value) -> Option<(u64, Workspace)> {
@@ -1195,7 +1215,7 @@ mod tests {
         let mut casting = |e: Value| {
             m.apply(&e);
             assert!(m.take_news().is_empty());
-            m.state(&mut Games::default()).casting
+            !m.state(&mut Games::default()).casts.is_empty()
         };
         // Chosen, then it runs, a second one comes, the first pauses and ends.
         assert!(!casting(json!({"CastsChanged": {"casts": []}})));
@@ -1213,6 +1233,18 @@ mod tests {
             json!({"CastsChanged": {"casts": [{"stream_id": 4, "is_active": true}]}})
         ));
         assert!(!casting(stopped(4)));
+
+        let cast = json!({"stream_id": 5, "is_active": true, "target": {"Window": {"id": 3}},
+            "pid": null, "pw_node_id": 77});
+        m.apply(&json!({"CastStartedOrChanged": {"cast": cast}}));
+        let all = m.state(&mut Games::default()).casts;
+        let want = Cast {
+            id: 5,
+            part: Part::Window,
+            process: None,
+            node: Some(77),
+        };
+        assert_eq!(all, [want]);
     }
 
     #[test]
@@ -1452,7 +1484,7 @@ mod tests {
         events
             .send(json!({"CastStartedOrChanged": {"cast": cast}}))
             .unwrap();
-        assert!(next().casting);
+        assert_eq!(next().casts.len(), 1);
 
         // It ends, and starts again with another number.
         drop(events);
@@ -1461,7 +1493,7 @@ mod tests {
         assert_eq!(next(), State::default());
         let (events, thread) = begin(&folder.join("niri.wayland-9.200.sock"));
         let state = next();
-        assert!(state.fullscreen.contains("A") && !state.casting);
+        assert!(state.fullscreen.contains("A") && state.casts.is_empty());
 
         // The thread ends with the handle, also while it waits for events.
         drop(handle);

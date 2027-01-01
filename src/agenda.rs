@@ -197,7 +197,7 @@ impl Customs {
         self.digits(&n.to_string())
     }
 
-    fn time(self, at: Timestamp, zone: &TimeZone) -> String {
+    pub fn time(self, at: Timestamp, zone: &TimeZone) -> String {
         let at = at.to_zoned(zone.clone());
         let (hour, minute) = (at.hour(), at.minute());
         if !self.half_days {
@@ -1074,7 +1074,7 @@ impl Agenda {
 
     // Time
 
-    fn time(&self) -> Timestamp {
+    pub fn time(&self) -> Timestamp {
         let passed = SignedDuration::from_secs_f64(self.now - self.clock.0);
         self.clock.1.checked_add(passed).unwrap_or(self.clock.1)
     }

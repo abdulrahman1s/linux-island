@@ -109,6 +109,9 @@ const DRAG_FROM: f64 = 2.;
 const FLICK: f64 = 0.2;
 /// The pointer may be this far outside of the expanded island.
 const MARGIN: f64 = 32.;
+/// Between the island and the symbols of what records, and from one of them to the next.
+const LIVE_GAP: f64 = 5.;
+pub const LIVE_ROOM: f64 = 15.;
 /// For volume and brightness that are at their end already.
 const LIMIT_STAYS: f64 = 1.;
 const STRETCH: f64 = 2.5;
@@ -466,6 +469,8 @@ pub enum Action {
     Settings,
     /// A button of the card, or the card itself.
     Card(card::Sort, Option<usize>),
+    /// Show the window of this process.
+    Window(u32),
     /// The card of a notification left without an answer.
     CardGone(u64),
     /// The event beside the notch goes, or comes back.
@@ -546,8 +551,8 @@ pub struct Island {
     download_first: bool,
     pub card_progress: Animated,
     card_pressed: Option<Option<usize>>,
-    pub card_hover: [Animated; card::BUTTONS],
-    pub card_press: [Animated; card::BUTTONS],
+    pub card_hover: [Animated; card::TARGETS],
+    pub card_press: [Animated; card::TARGETS],
     /// This button has done what it is for.
     pub card_done: Option<usize>,
     pub card_check: Animated,
@@ -677,6 +682,12 @@ pub struct Island {
     pub live_marks: [Animated; 3],
     /// 1 when they have come out of the island.
     pub live_out: Animated,
+    /// Larger under the pointer, smaller while it is pressed.
+    pub live_touch: Animated,
+    /// Who uses them. A click on the symbols opens it.
+    privacy: Option<Card>,
+    over_live: bool,
+    live_pressed: bool,
     /// Do not disturb is on.
     pub focused: bool,
     /// Its symbol is shown where the waveform was.
@@ -802,6 +813,10 @@ impl Island {
             live: Live::default(),
             live_marks: [zero(), zero(), zero()],
             live_out: zero(),
+            live_touch: Animated::new(1.),
+            privacy: None,
+            over_live: false,
+            live_pressed: false,
             actions: Vec::new(),
         }
     }
@@ -823,6 +838,78 @@ impl Island {
     /// For the waveform, if it listens to the music.
     pub fn set_live(&mut self, live: Live) {
         self.live = live;
+    }
+
+    pub fn set_privacy(&mut self, card: Option<Card>) {
+        if self.shows_privacy() {
+            match &card {
+                Some(new) => {
+                    let rows = self.card.as_ref().map_or(0, |c| c.rows.len());
+                    self.card = Some(new.clone());
+                    if new.rows.len() != rows {
+                        self.card_pressed = None;
+                        self.go(motion::TURN);
+                    }
+                }
+                None => self.close(),
+            }
+        }
+        self.privacy = card;
+    }
+
+    fn shows_privacy(&self) -> bool {
+        self.expanded
+            && self.card_open
+            && matches!(&self.card, Some(c) if c.sort == card::Sort::Privacy)
+    }
+
+    /// The place with the symbols of what records the user, as it is drawn.
+    pub fn live_at(&self) -> Option<Rect> {
+        let out = self.live_out.get();
+        if out < 0.002 {
+            return None;
+        }
+        let (w, _, x) = self.size();
+        let way = if crate::i18n::language().right_to_left {
+            -x
+        } else {
+            x
+        };
+        Some(self.live_beside(w / 2. * self.scale().0 + way, out))
+    }
+
+    /// Beside an island that ends there.
+    fn live_beside(&self, edge: f64, out: f64) -> Rect {
+        let o = &self.options;
+        let high = o.or(22., 19.5_f64.min(o.notch.1));
+        let marks: f64 = self.live_marks.iter().map(|m| m.get().max(0.)).sum();
+        let wide = high + (marks.max(1.) - 1.) * LIVE_ROOM;
+        let from = edge + LIVE_GAP * out - wide * (1. - out);
+        let r = Rect::new(from, (o.notch.1 - high) / 2., wide, high);
+        if crate::i18n::language().right_to_left {
+            r.mirrored()
+        } else {
+            r
+        }
+    }
+
+    /// For the pointer it is a little larger.
+    fn is_over_live(&self, (x, y): (f64, f64)) -> bool {
+        let can = self.privacy.is_some() && self.present && self.live != Live::default();
+        can && self
+            .live_at()
+            .is_some_and(|r| Rect::new(r.x - 2., 0., r.w + 4., r.y + r.h + 3.).contains((x, y)))
+    }
+
+    /// Where the pointer is for the symbols: see [`Self::input`].
+    pub fn live_input(&self) -> Option<Rect> {
+        let now = self
+            .live_at()
+            .filter(|_| self.privacy.is_some() && self.present && self.live != Live::default())?;
+        let next = self.live_beside(self.width.target() / 2., 1.);
+        let (x, right) = (now.x.min(next.x) - 2., now.right().max(next.right()) + 2.);
+        let low = self.options.top() + now.y + now.h + 3.;
+        Some(Rect::new(x, 0., right - x, low))
     }
 
     pub fn set_levels(&mut self, levels: [f64; waveform::BANDS]) {
@@ -1368,6 +1455,16 @@ impl Island {
 
     pub fn pointer_moved(&mut self, at: (f64, f64)) {
         let at = (at.0, at.1 - self.options.top());
+        let over_live = self.is_over_live(at);
+        if over_live && !self.expanded {
+            // That is not the island.
+            if self.pointer.is_some() {
+                self.pointer_left();
+            }
+            self.over_live = true;
+            return;
+        }
+        self.over_live = over_live;
         if self.pointer.is_none() && !self.expanded && self.options.config.expand_notch_on_hover {
             self.hover_at = Some(self.now + self.options.config.hover_duration);
         }
@@ -1410,6 +1507,8 @@ impl Island {
 
     pub fn pointer_left(&mut self) {
         self.pointer = None;
+        self.over_live = false;
+        self.live_pressed = false;
         self.agenda.pointer_left();
         self.hover_at = None;
         self.down = false;
@@ -1425,6 +1524,10 @@ impl Island {
     }
 
     pub fn button_down(&mut self) {
+        if self.over_live {
+            self.live_pressed = true;
+            return;
+        }
         let Some(at) = self.pointer else { return };
         if !self.expanded {
             self.down = true;
@@ -1491,6 +1594,12 @@ impl Island {
     }
 
     pub fn button_up(&mut self) {
+        if std::mem::take(&mut self.live_pressed) {
+            if self.over_live {
+                self.toggle_privacy();
+            }
+            return;
+        }
         if std::mem::take(&mut self.down) {
             match self.cell() {
                 Some(Cell::Artwork) => self.actions.push(Action::Raise),
@@ -1507,7 +1616,13 @@ impl Island {
             if let (Some(target), Some(card)) = (down, &self.card)
                 && self.card_target(at) == Some(target)
             {
-                self.actions.push(Action::Card(card.sort, target));
+                if card.sort == card::Sort::Privacy {
+                    let row = target.and_then(|i| card.rows.get(i));
+                    let process = row.and_then(|r| r.process);
+                    self.actions.extend(process.map(Action::Window));
+                } else {
+                    self.actions.push(Action::Card(card.sort, target));
+                }
             }
             return;
         }
@@ -1554,7 +1669,19 @@ impl Island {
         }
     }
 
-    /// A button of the card, or `Some(None)` for the rest of it.
+    fn toggle_privacy(&mut self) {
+        if self.shows_privacy() {
+            self.close();
+        } else if let Some(card) = self.privacy.clone() {
+            if self.expanded {
+                self.close();
+            }
+            self.open_card(card);
+            self.card_until = None;
+        }
+    }
+
+    /// A button or a row of the card, or `Some(None)` for the rest of it.
     fn card_target(&self, at: (f64, f64)) -> Option<Option<usize>> {
         let card = self.card.as_ref()?;
         let (w, h) = self.expanded_size();
@@ -1564,7 +1691,12 @@ impl Island {
             at
         };
         let places = card.places(&self.options, w);
+        let row = |i: &usize| card.rows[*i].process.is_some();
         let button = places.buttons.iter().position(|r| r.contains(at));
+        let button = button.or_else(|| {
+            let found = places.rows.iter().position(|r| r.contains(at));
+            found.filter(row)
+        });
         (button.is_some() || Rect::new(-w / 2., 0., w, h).contains(at)).then_some(button)
     }
 
@@ -1811,6 +1943,7 @@ impl Island {
             &mut self.volume_bar,
             &mut self.focus_mark,
             &mut self.live_out,
+            &mut self.live_touch,
             &mut self.presence,
             &mut self.spread,
         ]
@@ -1868,6 +2001,7 @@ impl Island {
             self.hud_until,
             self.card_until,
             self.clock().and_then(|c| c.next(self.now)),
+            self.privacy_changes(),
             self.peek_until.filter(|t| t.is_finite()),
             self.hover_at,
             waits.then_some(self.free_at).filter(|t| *t > self.now),
@@ -1878,6 +2012,14 @@ impl Island {
         .into_iter()
         .flatten()
         .min_by(f64::total_cmp)
+    }
+
+    /// When the next length in the list is another one.
+    fn privacy_changes(&self) -> Option<f64> {
+        let card = self.card.as_ref().filter(|_| self.shows_privacy())?;
+        let time = self.agenda.time();
+        let all = card.rows.iter().filter_map(|r| r.changes_in(time));
+        all.min_by(f64::total_cmp).map(|wait| self.now + wait)
     }
 
     fn end_peek(&mut self, spring: Spring) {
@@ -2098,7 +2240,7 @@ impl Island {
             .filter(|_| self.card_open && self.expanded)
             .and_then(|at| self.card_target(at))
             .flatten();
-        for i in 0..card::BUTTONS {
+        for i in 0..card::TARGETS {
             self.card_hover[i].to(is(over == Some(i)), motion::BUTTON_HOVER_ENDS);
             let down = over == Some(i) && self.card_pressed == Some(Some(i));
             self.card_press[i].to(if down { 0.93 } else { 1. }, motion::BUTTON);
@@ -2113,6 +2255,12 @@ impl Island {
         let any = shown.contains(&true) && self.present;
         self.live_out
             .to(is(any), if any { motion::LIVE } else { motion::LIVE_ENDS });
+        let touch = match (self.over_live, self.live_pressed) {
+            (true, true) => 0.93,
+            (true, false) => 1.08,
+            _ => 1.,
+        };
+        self.live_touch.to(touch, motion::BUTTON);
         for (mark, on) in self.live_marks.iter_mut().zip(shown) {
             // The last ones leave together with their place.
             if any {
@@ -2412,6 +2560,120 @@ mod tests {
             m = i.advance(i.now + 1. / 120.);
         }
         m
+    }
+
+    fn recorded(rows: usize, pill: bool) -> Island {
+        let mut i = Island::new(Options {
+            pill,
+            real_notch: !pill,
+            config: Config {
+                expand_notch_on_hover: true,
+                ..Config::default()
+            },
+            ..Options::default()
+        });
+        i.set_live(Live {
+            microphone: true,
+            camera: true,
+            screen: false,
+        });
+        i.set_privacy(Some(list(rows)));
+        run(&mut i, 2.);
+        i
+    }
+
+    fn list(rows: usize) -> Card {
+        let row = |n| card::Row {
+            sensor: crate::privacy::Sensor::Microphone,
+            name: format!("{n}"),
+            text: String::new(),
+            since: jiff::Timestamp::UNIX_EPOCH,
+            until: None,
+            process: (n == 0).then_some(42),
+            customs: agenda::Customs::of("en_US"),
+        };
+        Card {
+            rows: (0..rows).map(row).collect(),
+            ..Card::empty(card::Sort::Privacy, 0)
+        }
+    }
+
+    #[test]
+    fn the_symbols_open_who_records() {
+        for pill in [false, true] {
+            let mut i = recorded(2, pill);
+            let top = i.options.top();
+            let at = i.live_at().unwrap();
+            let middle = (at.middle().0, at.middle().1 + top);
+            assert!(!i.input().contains(middle), "beside it");
+            assert!(i.live_input().unwrap().contains(middle));
+            // The island does not open by itself there, as it does under the pointer.
+            i.pointer_moved(middle);
+            run(&mut i, 3.);
+            assert!(!i.is_open());
+            i.button_down();
+            i.button_up();
+            assert!(i.is_open() && i.shows_card());
+            assert!(i.take_actions().is_empty());
+            // It is under the pointer from the first moment on.
+            let reaches =
+                |i: &Island| i.input().contains(middle) || i.live_input().unwrap().contains(middle);
+            for _ in 0..120 {
+                assert!(reaches(&i));
+                i.advance(i.now + 1. / 120.);
+            }
+
+            // Another one, and one less.
+            let high = i.height.target();
+            i.set_privacy(Some(list(3)));
+            assert!(i.is_open() && i.height.target() > high);
+            i.set_privacy(Some(list(1)));
+            assert!(i.is_open() && i.height.target() < high);
+            run(&mut i, 1.);
+            let places = i
+                .card
+                .as_ref()
+                .unwrap()
+                .places(&i.options, i.expanded_size().0);
+            let row = places.rows[0].middle();
+            i.pointer_moved((row.0, row.1 + top));
+            i.button_down();
+            i.button_up();
+            assert_eq!(i.take_actions(), [Action::Window(42)]);
+
+            // It counts, and not more often than that.
+            let next = i.next_event().unwrap();
+            assert!(next > i.now && next < i.now + 1.1);
+            i.pointer_left();
+            assert!(!i.is_open());
+            run(&mut i, 2.);
+            assert_eq!(i.next_event(), None);
+        }
+    }
+
+    #[test]
+    fn a_second_click_on_the_symbols_closes_it() {
+        let mut i = recorded(2, false);
+        for open in [true, false, true] {
+            let at = i.live_at().unwrap().middle();
+            i.pointer_moved(at);
+            i.button_down();
+            i.button_up();
+            assert_eq!(i.is_open(), open);
+            run(&mut i, 2.);
+        }
+        // Released somewhere else.
+        i.pointer_moved(i.live_at().unwrap().middle());
+        i.button_down();
+        i.pointer_moved((0., 60.));
+        i.button_up();
+        assert!(i.is_open());
+        i.pointer_left();
+        // Nothing records any more.
+        run(&mut i, 1.);
+        i.set_live(Live::default());
+        run(&mut i, 2.);
+        assert_eq!(i.live_input(), None);
     }
 
     #[test]

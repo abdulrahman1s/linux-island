@@ -4,7 +4,7 @@ use super::{
     LABEL, Painter, ROSE, Style, WHITE, fill, gray, layer, mix, opaque, rect, scaled, squircle,
     stroke, white,
 };
-use crate::card::{Card, Face, LINE, Mark, Places, Sign, Sort};
+use crate::card::{Card, Face, LINE, Mark, Places, Row, Sign, Sort};
 use crate::i18n;
 use crate::island::{Artwork, Island, Rect};
 use skia_safe::{
@@ -100,6 +100,10 @@ impl Painter {
             };
             self.short(canvas, &card.text, place(p.text), style, card.lines);
         }
+        for (i, row) in card.rows.iter().enumerate() {
+            let light = island.card_hover[i].get() * 0.13;
+            self.row(canvas, island, row, place(p.rows[i]), light);
+        }
         if card.progress.is_some() {
             self.card_progress(canvas, island, card, &p, rtl);
         }
@@ -134,6 +138,70 @@ impl Painter {
                 }
             });
         }
+    }
+
+    /// Of the list of those who use the microphone and so on.
+    fn row(&self, canvas: &Canvas, island: &Island, row: &Row, r: Rect, light: f64) {
+        const INSIDE: f64 = 6.;
+        const SYMBOL: f64 = 27.;
+        const LENGTH: f64 = 64.;
+        let rtl = i18n::language().right_to_left;
+        // From the side where a line begins.
+        let place = |x: f64, y: f64, w: f64, h: f64| {
+            let x = if rtl { r.right() - x - w } else { r.x + x };
+            Rect::new(x, r.y + y, w, h)
+        };
+        if light > 0.001 {
+            canvas.draw_path(&squircle(r, 11.), &fill(gray(light)));
+        }
+        let over = row.until.is_some();
+        let round = place(INSIDE, (r.h - SYMBOL) / 2., SYMBOL, SYMBOL);
+        let (x, y) = round.middle();
+        canvas.draw_circle((x as f32, y as f32), SYMBOL as f32 / 2., &fill(gray(0.13)));
+        canvas.save();
+        canvas.translate((x as f32, y as f32));
+        canvas.scale((1.25, 1.25));
+        layer(canvas, if over { 0.4 } else { 1. }, 0., || {
+            super::live::symbol(canvas, row.sensor);
+        });
+        canvas.restore();
+
+        let from = INSIDE + SYMBOL + 10.;
+        let wide = r.w - from - INSIDE;
+        let name = Style {
+            color: if over { gray(0.55) } else { WHITE },
+            align: super::start(),
+            ..TITLE
+        };
+        self.short(
+            canvas,
+            &row.name,
+            place(from, 3., wide - LENGTH, 17.),
+            name,
+            1,
+        );
+        let small = Style {
+            size: 11.,
+            weight: Weight::NORMAL,
+            color: gray(if over { 0.42 } else { 0.6 }),
+            align: super::start(),
+            ..LABEL
+        };
+        self.short(canvas, &row.text, place(from, 19., wide, 14.), small, 1);
+        let length = Style {
+            size: 13.,
+            color: gray(if over { 0.42 } else { 0.85 }),
+            align: if rtl {
+                TextAlign::Left
+            } else {
+                TextAlign::Right
+            },
+            ..LABEL
+        };
+        let text = row.length(island.agenda.time());
+        // The line below needs all the room.
+        let at = place(r.w - INSIDE - LENGTH, 3., LENGTH, 17.);
+        self.text(canvas, &text, at, length);
     }
 
     fn card_progress(&self, canvas: &Canvas, island: &Island, card: &Card, p: &Places, rtl: bool) {

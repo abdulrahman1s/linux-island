@@ -1,5 +1,7 @@
 //! `render`: views and animations as pictures, to look at them without a display.
 
+use crate::agenda::Customs;
+use crate::capture::User;
 use crate::card::{Card, Face, Sort};
 use crate::clipboard::Copied;
 use crate::command::Command;
@@ -9,7 +11,9 @@ use crate::island::{
     Action, Artwork, Control, Hud, HudKind, Island, Live, Options, Place, Rect, SURFACE, Sound,
 };
 use crate::player::Player;
+use crate::privacy::{Log, Part, Sensor, Using};
 use anyhow::{Context, Result};
+use jiff::{Timestamp, tz::TimeZone};
 use skia_safe::{Canvas, Color, EncodedImageFormat, surfaces};
 use std::path::Path;
 
@@ -30,8 +34,12 @@ fn run(i: &mut Island, seconds: f64) {
     }
 }
 
-fn picture(path: &Path, rows: i32, mut draw: impl FnMut(&Canvas, i32)) -> Result<()> {
-    let (w, h) = (SURFACE.0 as i32, 220);
+fn picture(path: &Path, rows: i32, draw: impl FnMut(&Canvas, i32)) -> Result<()> {
+    high_picture(path, rows, 220, draw)
+}
+
+fn high_picture(path: &Path, rows: i32, h: i32, mut draw: impl FnMut(&Canvas, i32)) -> Result<()> {
+    let w = SURFACE.0 as i32;
     let size = (w * SCALE as i32, h * rows * SCALE as i32);
     let mut s = surfaces::raster_n32_premul(size).context("no memory")?;
     let c = s.canvas();
@@ -163,6 +171,7 @@ pub fn all(folder: &Path, font: &str) -> Result<()> {
             progress: None,
             ends: Default::default(),
             buttons: crate::shots::BUTTONS.map(Face::Sign).into(),
+            rows: vec![],
         };
         let download = Card {
             title: "Lantern Valley".into(),
@@ -282,6 +291,66 @@ pub fn all(folder: &Path, font: &str) -> Result<()> {
             i.open();
             run(&mut i, 1.);
         }
+        painter.draw(c, &i);
+    })?;
+    // Who it is.
+    high_picture(&folder.join("privacy.png"), 4, 300, |c, row| {
+        let mut i = Island::new(Options {
+            pill: row == 2,
+            real_notch: row != 2,
+            ..Options::default()
+        });
+        let at =
+            |minutes: i64| Timestamp::from_second(1_800_000_000 + minutes * 60).unwrap_or_default();
+        let using = |names: &[&str], part| {
+            let using = |name: &&str| Using {
+                key: (*name).to_owned(),
+                user: User {
+                    name: (*name).to_owned(),
+                    process: (*name != "?").then_some(1),
+                },
+                part,
+            };
+            names.iter().map(using).collect::<Vec<_>>()
+        };
+        let mut log = Log::default();
+        log.starts(at(0));
+        let early: &[&str] = if row == 3 {
+            &["A", "B", "C", "D", "E", "F", "G"]
+        } else {
+            &["Brave", "Sound Recorder"]
+        };
+        log.follow(Sensor::Microphone, using(early, Part::Any), at(0));
+        if row != 3 {
+            log.follow(Sensor::Microphone, using(&["Brave"], Part::Any), at(7));
+            log.follow(Sensor::Camera, using(&["Brave"], Part::Any), at(64));
+            log.follow(
+                Sensor::Screen,
+                using(&["OBS Studio"], Part::Display),
+                at(70),
+            );
+        }
+        if row == 1 {
+            log.follow(Sensor::Screen, using(&["?"], Part::Window), at(71));
+        }
+        i.agenda.set_clock(0., at(75));
+        let card = log.card(at(75), Customs::here(), &TimeZone::UTC);
+        i.set_privacy(card);
+        i.set_live(Live {
+            microphone: true,
+            camera: row != 3,
+            screen: row != 3,
+        });
+        run(&mut i, 2.);
+        if let Some(live) = i.live_at() {
+            let (x, y) = live.middle();
+            i.pointer_moved((x, y + i.options.top()));
+            i.button_down();
+            i.button_up();
+        }
+        run(&mut i, 1.);
+        i.pointer_moved((0., 75.));
+        run(&mut i, 0.5);
         painter.draw(c, &i);
     })?;
     // The styles that can be chosen.
