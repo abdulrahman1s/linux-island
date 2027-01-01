@@ -1,0 +1,57 @@
+name: Build
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+  workflow_dispatch:
+  # release.yml runs it for main, and again for the new version.
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.program }} (${{ matrix.platform }})
+    # A pull request from this repository is built for its push.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Skia, EGL and GTK cannot be linked into one static program. So each is built on the
+          # oldest Ubuntu that works: the settings app needs GTK 4.20.
+          - { program: island, platform: linux-x86_64, runner: ubuntu-24.04 }
+          - { program: island, platform: linux-arm64, runner: ubuntu-24.04-arm }
+          - { program: settings, platform: linux-x86_64, runner: ubuntu-26.04 }
+          - { program: settings, platform: linux-arm64, runner: ubuntu-26.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Install libraries
+        env:
+          LIBRARIES: ${{ matrix.program == 'settings' && 'libgtk-4-dev' || 'libegl-dev libfontconfig-dev libfreetype-dev libgl-dev libgles-dev libpam0g-dev libwayland-dev libxkbcommon-dev' }}
+        run: |
+          read -ra libraries <<< "$LIBRARIES"
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends "${libraries[@]}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.program }}
+          workspaces: ${{ matrix.program == 'settings' && 'settings' || '.' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: .github/scripts/pack.sh ${{ matrix.program }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.program }}-${{ matrix.platform }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+          overwrite: true

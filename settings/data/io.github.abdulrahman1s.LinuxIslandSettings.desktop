@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Island Settings
+Name[ar]=إعدادات لينكس آيلاند
+Comment=Change how the island looks and behaves
+Comment[ar]=غيّر شكل الجزيرة وسلوكها
+Exec=linux-island-settings
+Icon=io.github.abdulrahman1s.LinuxIslandSettings
+Categories=Settings;DesktopSettings;
+Keywords=notch;island;media;
+StartupNotify=true

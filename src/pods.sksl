@@ -1,0 +1,191 @@
+// Headphones that turn, drawn from nothing but distances. The square is 96 wide, its middle is 0
+// and y goes upwards. The camera is level and far away, so nothing grows when it comes nearer.
+
+uniform float2 corner; // of the square
+uniform float side;
+uniform float pixel;   // the width of a pixel of the screen, in the units of the square
+uniform float2 turn;   // cosine and sine
+uniform float kind;    // 0: earbuds, 1: with a tip of silicone, 2: over the ears
+
+float melt(float a, float b, float k) {
+    float h = max(k - abs(a - b), 0.0) / k;
+    return min(a, b) - h * h * k * 0.25;
+}
+
+// In two directions at once: the corner between them is round.
+float meet(float2 d, float round) {
+    d += round;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - round;
+}
+
+float plate(float2 p, float2 size, float round) { return meet(abs(p) - size, round); }
+
+// A ball that runs out into a smaller one, `l` further on.
+float drop(float2 p, float l, float2 r) {
+    float s = (r.x - r.y) / l, c = sqrt(1.0 - s * s);
+    float k = dot(p, float2(c, -s));
+    if (k < 0.0) { return length(p) - r.x; }
+    if (k > c * l) { return length(p - float2(l, 0.0)) - r.y; }
+    return dot(p, float2(s, c)) - r.x;
+}
+
+// ---- Earbuds
+
+// From the room to one earbud: x is where its head points to, y up, and the stem is at 0.
+// The other one is its mirror image.
+float3 to_bud(float3 p) {
+    bool pro = kind > 0.5;
+    float3 q = float3((pro ? 21.5 : 22.5) - abs(p.x), p.y, p.z + (pro ? 9.0 : 6.0));
+    // The heads point to each other and to the front.
+    float2 a = pro ? float2(0.45, 0.893) : float2(0.77, 0.638);
+    return float3(dot(q.xz, a), q.y, a.x * q.z - a.y * q.x);
+}
+
+// From an earbud to its head: along its axis, across in the same plane, and sideways.
+float3 to_head(float3 p) {
+    float2 q = p.xy - float2(6.4, 7.6);
+    float2 a = kind > 0.5 ? float2(0.94, -0.342) : float2(0.88, -0.475);
+    return float3(dot(q, a), dot(q, float2(-a.y, a.x)), p.z);
+}
+
+float tip(float3 h) {
+    float across = length(h.yz);
+    float cap = length(float2((h.x - 18.2) * 1.3, across)) - 7.8;
+    return max(cap, 15.0 - h.x) * 0.8;
+}
+
+float bud(float3 p) {
+    float stem = meet(float2(length(p.xz) - 4.3, abs(p.y + 9.5) - 14.5), 1.7);
+    float3 h = to_head(p);
+    float2 q = float2(h.x, length(h.yz));
+    if (kind > 0.5) {
+        return min(melt(drop(q, 9.0, float2(10.5, 8.6)), stem, 5.0), tip(h));
+    }
+    // The end for the ear is blunt.
+    float head = -melt(-drop(q, 8.5, float2(10.7, 8.8)), 14.6 - q.x, 4.0);
+    return melt(head, stem, 5.0);
+}
+
+// ---- Over the ears
+
+float3 to_cup(float3 p) {
+    float2 q = float2(abs(p.x) - 17.6, p.y + 15.2);
+    return float3(dot(q, float2(0.883, -0.469)), dot(q, float2(0.469, 0.883)), p.z);
+}
+
+float cushion(float3 c) {
+    float d = plate(c.zy, float2(11.4, 13.2), 10.6);
+    d = meet(float2(d, abs(c.x + 4.3) - 3.2), 2.6);
+    return max(d, -plate(c.zy, float2(5.0, 7.0), 4.8));
+}
+
+float band(float3 p) {
+    float ring = length(float2(p.x, max(p.y - 3.0, 0.0))) - 25.6;
+    // A frame with a cloth between, which hangs down in the middle.
+    float wide = smoothstep(7.0, 19.0, p.y);
+    float z = p.z / 6.8;
+    ring += wide * 3.6 * max(1.0 - z * z, 0.0);
+    return max(plate(float2(ring, p.z), float2(1.15, mix(1.5, 6.8, wide)), 1.1), 3.0 - p.y);
+}
+
+float over_ears(float3 p) {
+    float3 c = to_cup(p);
+    float shell = plate(c.zy, float2(12.4, 14.4), 11.6);
+    // Its outer side is a little round.
+    float bend = 0.012 * dot(c.yz, c.yz);
+    shell = meet(float2(shell, max(c.x + bend - 7.4, -0.8 - c.x)), 3.4);
+    float arm = max(length(float2(abs(p.x) - 25.4, p.z)) - 0.9, abs(p.y - 1.0) - 4.0);
+    return min(min(shell, cushion(c)), min(band(p), arm));
+}
+
+// ---- The picture
+
+float scene(float3 p) {
+    return kind > 1.5 ? over_ears(p) * 0.85 : bud(to_bud(p));
+}
+
+float3 normal(float3 p) {
+    float2 e = float2(0.15, -0.15);
+    return normalize(e.xyy * scene(p + e.xyy) + e.yyx * scene(p + e.yyx)
+        + e.yxy * scene(p + e.yxy) + e.xxx * scene(p + e.xxx));
+}
+
+// 1 inside of an edge, without steps.
+float inside(float d) { return clamp(0.5 - d / pixel, 0.0, 1.0); }
+
+// How light the material is, and how much it shines.
+float2 material(float3 p) {
+    float2 white = float2(0.97, 1.0), dark = float2(0.10, 0.5);
+    if (kind > 1.5) {
+        float3 c = to_cup(p);
+        if (p.y > 3.0) { return mix(float2(0.95, 0.8), float2(0.95, 0.1), smoothstep(8.0, 16.0, p.y)); }
+        if (p.y > -1.5 && abs(p.x) > 24.0) { return float2(0.55, 1.0); }
+        if (c.x > -0.5) { return float2(0.95, 1.0); }
+        return cushion(c) < 0.3 ? float2(0.84, 0.0) : float2(0.3, 0.0);
+    }
+    float3 b = to_bud(p), h = to_head(b);
+    float2 m = white;
+    if (kind > 0.5) {
+        if (h.x > 15.2 && tip(h) < 0.2) {
+            m = float2(0.98, 0.5);
+            m = mix(m, float2(0.3, 0.1), h.x > 20.0 ? inside(length(h.yz) - 3.1) : 0.0);
+        }
+    } else if (h.x > 11.0) {
+        m = mix(m, dark, inside(plate(h.yz, float2(4.9, 2.7), 2.7)));
+    }
+    // The opening in front and the one at the back.
+    if (b.z > 4.0) { m = mix(m, dark, inside(plate(float2(h.x + 0.5, h.y - 2.5), float2(3.6, 2.1), 2.1))); }
+    if (b.x < 0.0) { m = mix(m, dark, inside(plate(float2(b.z, b.y - 7.0), float2(2.1, 5.0), 2.1))); }
+    return m;
+}
+
+// What is around: a wide lamp above, a tall one at each side, and a dark room.
+float studio(float3 r) {
+    float above = smoothstep(0.35, 0.8, r.y);
+    float left = smoothstep(0.45, 0.7, -r.x) * smoothstep(-0.5, 0.0, r.y);
+    float right = smoothstep(0.6, 0.85, r.x) * smoothstep(-0.6, -0.1, r.y);
+    return above + 0.8 * left + 0.5 * right;
+}
+
+float light(float3 p) {
+    float3 n = normal(p);
+    float2 m = material(p);
+    // Less comes into the corners.
+    float open = clamp(0.46 + 0.27 * (scene(p + n * 1.5) / 1.5 + scene(p + n * 4.5) / 4.5), 0.0, 1.0);
+    // The lamps do not turn.
+    n.xz = float2(dot(n.xz, turn), turn.x * n.z - turn.y * n.x);
+    float key = max(dot(n, float3(-0.36, 0.66, 0.66)), 0.0);
+    float all = 0.64 + 0.12 * n.y + 0.34 * key;
+    // Seen from the side it shows more of the room, which is dark.
+    float edge = 1.0 - clamp(n.z, 0.0, 1.0);
+    edge *= edge;
+    float3 r = float3(2.0 * n.z * n.xy, 2.0 * n.z * n.z - 1.0);
+    float mirror = (0.07 + 0.35 * edge) * m.y * studio(r);
+    return open * (m.x * all * (1.0 - 0.3 * edge) + mirror);
+}
+
+half4 look(float2 at) {
+    // Nothing is further out than this.
+    if (abs(at.x) > 34.0 || at.y > 32.0 || at.y < -33.0) { return half4(0.0); }
+    float3 o = float3(at.x * turn.x, at.y, at.x * turn.y);
+    float3 to = float3(turn.y, 0.0, -turn.x);
+    float near = 1e3, where = -34.0, best = 0.0;
+    for (int i = 0; i < 48; i++) {
+        float d = scene(o + to * where);
+        if (d < near) { near = d; best = where; }
+        if (d < 0.05 || where > 34.0) { break; }
+        where += max(d, 0.1);
+    }
+    // What passes very near is a part of the edge.
+    float seen = where > 34.0 ? clamp(1.0 - 2.0 * near / pixel, 0.0, 1.0) : 1.0;
+    if (seen <= 0.0) { return half4(0.0); }
+    float c = clamp(light(o + to * best), 0.0, 1.0);
+    return half4(half3(float3(0.985, 0.99, 1.0) * c * seen), seen);
+}
+
+half4 main(float2 at) {
+    float2 p = ((at - corner) / side - 0.5) * 96.0;
+    p.y = -p.y;
+    float2 q = pixel * float2(0.125, 0.375);
+    return (look(p + q) + look(p - q) + look(p + float2(q.y, -q.x)) + look(p + float2(-q.y, q.x))) * 0.25;
+}

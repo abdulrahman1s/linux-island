@@ -1,0 +1,33 @@
+[package]
+name = "linux-island-settings"
+version = "0.0.0"
+edition = "2024"
+description = "Settings of linux-island"
+repository = "https://github.com/abdulrahman1s/linux-island"
+license = "AGPL-3.0-only"
+publish = false # to crates.io
+
+# A package of its own beside the island, with its own Cargo.lock: the island does not wait for
+# GTK, and nix/libraries.nix builds the libraries of one package. They share files of ../src.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+async-channel = "2"
+fluent-bundle = "0.16"
+# Only to ask whether the compositor can blur.
+gdk4-wayland = "0.11"
+gtk = { package = "gtk4", version = "0.11", features = ["v4_20"] }
+# For a font that is not installed.
+pango = { version = "0.22", features = ["v1_56"] }
+rustix = { version = "1", features = ["fs"] }
+toml_edit = "0.25"
+unic-langid = "0.9"
+
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+# Almost as small as with 'true', and compiled in a third of the time.
+lto = "thin"
+strip = true

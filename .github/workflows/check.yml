@@ -1,0 +1,67 @@
+name: Check
+on:
+  pull_request:
+  workflow_dispatch:
+  # release.yml runs it for main.
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  # In the dev shell, which has GTK, Skia and the others, in the versions of flake.lock.
+  lint:
+    name: Format and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The compiler is part of its key.
+          cmd-format: nix develop --command {0}
+          workspaces: |
+            .
+            settings
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: nix fmt -- --ci
+      - name: cargo fmt
+        run: |
+          nix develop --command cargo fmt --check
+          nix develop --command cargo fmt --check --manifest-path settings/Cargo.toml
+      - name: cargo clippy
+        run: |
+          nix develop --command cargo clippy --locked --all-targets -- --deny warnings
+          nix develop --command cargo clippy --locked --all-targets --manifest-path settings/Cargo.toml -- --deny warnings
+
+  # Building the packages runs their tests, those with a bus and a PipeWire of their own too.
+  test:
+    name: Test (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x86_64, runner: ubuntu-24.04, check: nix flake check --print-build-logs }
+          # No KVM for the virtual machine that tests the module, so this only evaluates it.
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            check: nix flake check --no-build && nix build --no-link --print-build-logs .#default .#settings
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+      - run: ${{ matrix.check }}
+
+  workflows:
+    name: Workflows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
