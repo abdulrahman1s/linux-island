@@ -1,5 +1,11 @@
 # Changelog
 
+# [0.5.0](https://github.com/abdulrahman1s/linux-island/compare/v0.4.0...v0.5.0) (2027-01-01)
+
+### Features
+
+* **lock:** keyboard layout, Caps Lock and an eye in the password field ([c55f06b](https://github.com/abdulrahman1s/linux-island/commit/c55f06bea97c80a3c99c8e126189db505f4d8abd))
+
 # [0.4.0](https://github.com/abdulrahman1s/linux-island/compare/v0.3.0...v0.4.0) (2027-01-01)
 
 ### Features
