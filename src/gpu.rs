@@ -4,6 +4,7 @@ use anyhow::{Context, Result, anyhow};
 use khronos_egl as egl;
 use skia_safe::gpu::{self, DirectContext, SurfaceOrigin, backend_render_targets, gl};
 use skia_safe::{Canvas, Color, ColorType};
+use std::time::Duration;
 use wayland_client::{Connection, Proxy, protocol::wl_surface::WlSurface};
 use wayland_egl::WlEglSurface;
 
@@ -142,6 +143,14 @@ impl Gpu {
         self.skia.flush_and_submit()?;
         self.egl.swap_buffers(self.display, target.surface)?;
         Ok(())
+    }
+
+    /// Give back what an animation has used. What is still of use comes again with the next frame.
+    pub fn tidy(&mut self) {
+        // Some of it is free only after the first time.
+        for _ in 0..2 {
+            self.skia.perform_deferred_cleanup(Duration::ZERO, None);
+        }
     }
 
     /// Call this before the Wayland surface goes away.

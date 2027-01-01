@@ -78,6 +78,11 @@ const LEFT_BUTTON: u32 = 0x110;
 const RIGHT_BUTTON: u32 = 0x111;
 /// For what moves all the time, such as the waveform.
 const SLOW_FRAME: f64 = 1. / 30.;
+/// The same while the system saves power, and for a text that runs or headphones that turn.
+const SAVING_FRAME: f64 = 1. / 10.;
+const SAVING_RUN: f64 = 1. / 30.;
+/// After an animation the GPU keeps what it has used for this long, as another one can follow.
+const KEPT: f64 = 3.;
 
 struct Panel {
     island: Island,
@@ -92,12 +97,43 @@ struct Panel {
     scale: u32,
     /// niri has not asked for the next frame yet.
     waiting: bool,
-    motion: Motion,
+    pace: Pace,
     /// A text moves.
     scrolls: bool,
     drawn: f64,
     dirty: bool,
     input: [[i32; 4]; 2],
+}
+
+/// When the next picture comes, if nothing happens before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pace {
+    Rests,
+    /// So many seconds after the last one.
+    Every(f64),
+    /// As often as niri asks for one.
+    All,
+}
+
+impl Pace {
+    /// Springs never get fewer pictures, whatever the system saves.
+    const fn of(motion: Motion, saving: bool) -> Self {
+        match (motion, saving) {
+            (Motion::Still, _) => Self::Rests,
+            (Motion::Slow, false) => Self::Every(SLOW_FRAME),
+            (Motion::Slow, true) => Self::Every(SAVING_FRAME),
+            (Motion::Runs, true) => Self::Every(SAVING_RUN),
+            (Motion::Runs, false) | (Motion::Full, _) => Self::All,
+        }
+    }
+
+    fn is_due(self, drawn: f64, now: f64) -> bool {
+        match self {
+            Self::Rests => false,
+            Self::Every(frame) => now >= drawn + frame - SLOW_FRAME * 0.1,
+            Self::All => true,
+        }
+    }
 }
 
 struct Desktop {
@@ -160,7 +196,11 @@ struct Desktop {
     /// What is copied before this is no news.
     copies_from: f64,
     services: Services,
+    /// The power saving of the system is on.
+    low_power: bool,
     start: Instant,
+    /// When to give back what an animation has used.
+    tidy_at: Option<f64>,
     error: Option<anyhow::Error>,
 }
 
@@ -296,7 +336,9 @@ pub fn run(given: Given, font: &str, player: Player) -> Result<()> {
         days: None,
         sky: None,
         services,
+        low_power: false,
         start: Instant::now(),
+        tidy_at: None,
         error: None,
     };
     desktop.player.configure(&desktop.config, 0.);
@@ -345,11 +387,14 @@ fn follow<T: Send + 'static, H>(
 
 /// When to draw next without an event. Not while niri owes us a frame: it sends none while the
 /// screen is dark or locked, and nothing can be drawn before.
-fn wake_at(waiting: bool, motion: Motion, drawn: f64, event: Option<f64>) -> Option<f64> {
+fn wake_at(waiting: bool, pace: Pace, drawn: f64, event: Option<f64>) -> Option<f64> {
     if waiting {
         return None;
     }
-    let frame = (motion == Motion::Slow).then_some(drawn + SLOW_FRAME);
+    let frame = match pace {
+        Pace::Every(frame) => Some(drawn + frame),
+        Pace::Rests | Pace::All => None,
+    };
     frame.into_iter().chain(event).min_by(f64::total_cmp)
 }
 
@@ -388,6 +433,13 @@ impl Services {
                 handle,
                 |tell| power::start(battery, tell),
                 |desktop, event| {
+                    if let power::Event::State(state) = &event {
+                        // The level changes all day, and that is no reason to draw.
+                        if desktop.low_power != state.low_power {
+                            desktop.low_power = state.low_power;
+                            desktop.send_saving();
+                        }
+                    }
                     if let Some(hud) = desktop.notices.power(event, lows(&desktop.config).0) {
                         desktop.show(hud);
                     }
@@ -504,6 +556,7 @@ impl Desktop {
         }
         self.place_islands(qh);
         self.send_options();
+        self.send_saving();
         self.set_up_calendar();
         self.set_up_notes();
         self.set_up_capture();
@@ -1150,6 +1203,16 @@ impl Desktop {
         self.send_niri();
     }
 
+    /// Whether to draw less, so that the battery lasts longer.
+    const fn saving(&self) -> bool {
+        self.low_power && self.config.save_in_low_power_mode
+    }
+
+    fn send_saving(&mut self) {
+        let saving = self.saving();
+        self.each(|island| island.save_power(saving));
+    }
+
     fn fit(&mut self, i: usize) {
         let now = self.now();
         let p = &mut self.panels[i];
@@ -1228,7 +1291,8 @@ impl Desktop {
         self.panels
             .iter()
             .filter(|p| p.target.is_some())
-            .filter_map(|p| wake_at(p.waiting, p.motion, p.drawn, p.island.next_event()))
+            .filter_map(|p| wake_at(p.waiting, p.pace, p.drawn, p.island.next_event()))
+            .chain(self.tidy_at)
             .min_by(f64::total_cmp)
             .map(|t| Duration::from_secs_f64((t - now).max(0.)))
     }
@@ -1238,6 +1302,9 @@ impl Desktop {
         let now = self.now();
         if self.player.tick(now) {
             self.send_media();
+        }
+        if self.tidy_at.take_if(|t| *t <= now).is_some() {
+            self.gpu.tidy();
         }
         let wanted = self.panels.iter().any(|p| p.island.agenda.wants_weather());
         if wanted != self.weather_wanted
@@ -1252,9 +1319,8 @@ impl Desktop {
             actions.append(&mut self.panels[i].island.take_actions());
             asked.append(&mut self.panels[i].island.agenda.take_actions());
             let p = &self.panels[i];
-            let slow = p.motion == Motion::Slow && now >= p.drawn + SLOW_FRAME * 0.9;
             let event = p.island.next_event().is_some_and(|t| t <= now);
-            let due = p.dirty || p.motion == Motion::Full || slow || event;
+            let due = p.dirty || event || p.pace.is_due(p.drawn, now);
             if due
                 && !p.waiting
                 && p.target.is_some()
@@ -1279,18 +1345,22 @@ impl Desktop {
     }
 
     fn draw(&mut self, i: usize, qh: &QueueHandle<Self>, now: f64) -> Result<()> {
+        let saving = self.saving();
         let p = &mut self.panels[i];
         // After a rest time starts again, or the first step would be as long as the rest.
-        if p.motion != Motion::Full {
+        if p.pace != Pace::All {
             p.island.now = p.island.now.max(now - SLOW_FRAME / 4.);
         }
         p.island
             .agenda
             .set_clock(now.max(p.island.now), Timestamp::now());
-        p.motion = p.island.advance(now);
-        if p.scrolls {
-            p.motion = Motion::Full;
+        let mut motion = p.island.advance(now);
+        if motion == Motion::Full {
+            self.tidy_at = Some(now + KEPT);
+        } else if p.scrolls {
+            motion = Motion::Runs;
         }
+        p.pace = Pace::of(motion, saving);
         p.drawn = now;
         p.dirty = false;
 
@@ -1313,7 +1383,7 @@ impl Desktop {
             }
             surface.set_input_region(Some(region.wl_region()));
         }
-        if p.motion == Motion::Full {
+        if p.pace == Pace::All {
             surface.frame(qh, FrameCallbackData(surface.clone()));
             p.waiting = true;
         }
@@ -1427,6 +1497,7 @@ impl Desktop {
         let scale = info.map_or(1, |i| i.scale_factor);
         let options = self.given.options(&self.config, &name, f64::from(scale));
         let mut island = Island::new(options);
+        island.save_power(self.saving());
         island.now = self.now();
         island.set_media(self.player.media());
         island.set_sound(self.keys.sound());
@@ -1441,7 +1512,7 @@ impl Desktop {
             name,
             scale: 120 * scale as u32,
             waiting: false,
-            motion: Motion::Still,
+            pace: Pace::Rests,
             scrolls: false,
             drawn: 0.,
             dirty: true,
@@ -1678,15 +1749,35 @@ mod tests {
     #[test]
     fn sleeps_while_the_screen_is_dark() {
         // An event that is long over must not keep the loop running.
-        for motion in [Motion::Still, Motion::Slow, Motion::Full] {
-            assert_eq!(wake_at(true, motion, 5., Some(1.)), None);
+        let slow = Pace::Every(SLOW_FRAME);
+        for pace in [Pace::Rests, slow, Pace::All] {
+            assert_eq!(wake_at(true, pace, 5., Some(1.)), None);
         }
-        assert_eq!(wake_at(false, Motion::Full, 5., None), None);
-        assert_eq!(wake_at(false, Motion::Still, 5., Some(9.)), Some(9.));
-        assert_eq!(
-            wake_at(false, Motion::Slow, 5., None),
-            Some(5. + SLOW_FRAME)
-        );
-        assert_eq!(wake_at(false, Motion::Slow, 5., Some(1.)), Some(1.));
+        assert_eq!(wake_at(false, Pace::All, 5., None), None);
+        assert_eq!(wake_at(false, Pace::Rests, 5., Some(9.)), Some(9.));
+        assert_eq!(wake_at(false, slow, 5., None), Some(5. + SLOW_FRAME));
+        assert_eq!(wake_at(false, slow, 5., Some(1.)), Some(1.));
+    }
+
+    #[test]
+    fn saves_power_only_where_no_spring_moves() {
+        for saving in [false, true] {
+            assert_eq!(Pace::of(Motion::Full, saving), Pace::All);
+            assert_eq!(Pace::of(Motion::Still, saving), Pace::Rests);
+        }
+        assert_eq!(Pace::of(Motion::Runs, false), Pace::All);
+        let often = |motion, saving| match Pace::of(motion, saving) {
+            Pace::Every(frame) => (1. / frame).round(),
+            pace => panic!("{pace:?}"),
+        };
+        assert_eq!(often(Motion::Slow, false), 30.);
+        assert_eq!(often(Motion::Slow, true), 10.);
+        assert_eq!(often(Motion::Runs, true), 30.);
+        // What it waits for is due when it wakes.
+        for frame in [SLOW_FRAME, SAVING_FRAME, SAVING_RUN] {
+            let pace = Pace::Every(frame);
+            let at = wake_at(false, pace, 5., None).unwrap();
+            assert!(pace.is_due(5., at) && !pace.is_due(5., at - frame * 0.2));
+        }
     }
 }

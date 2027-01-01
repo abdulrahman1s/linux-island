@@ -496,6 +496,8 @@ pub enum Motion {
     Still,
     /// Only the waveform or the time moves: 30 times a second is enough.
     Slow,
+    /// A long text runs or headphones turn, and no spring moves.
+    Runs,
     Full,
 }
 
@@ -657,6 +659,7 @@ pub struct Island {
     pub artworks: Vec<Artwork>,
     pub titles: Titles,
     pub waveform: Waveform,
+    saving: bool,
     /// 1 while it plays, for the size of the artwork.
     pub playing: Animated,
     pub play_glyph: Animated,
@@ -793,6 +796,7 @@ impl Island {
                 change: Animated::new(1.),
             },
             waveform: Waveform::new(options_seed()),
+            saving: false,
             playing: zero(),
             play_glyph: Animated::new(1.),
             pause_glyph: zero(),
@@ -931,9 +935,15 @@ impl Island {
     /// Whether it wants to know what is heard.
     pub fn listens(&self) -> bool {
         self.options.config.use_live_waveform
+            && !self.saving
             && !self.options.config.disable_waveform
             && self.media.as_ref().is_some_and(|m| m.playing)
             && matches!(self.view(), View::Playing | View::Peek | View::NowPlaying)
+    }
+
+    /// Whether the battery is to last longer: the waveform does not listen then.
+    pub fn save_power(&mut self, on: bool) {
+        self.saving = on;
     }
 
     /// They can change at any time.
@@ -1992,15 +2002,31 @@ impl Island {
             self.artworks.retain(|a| *a == m.artwork);
         }
 
-        let playing = self.media.as_ref().is_some_and(|m| m.playing);
         let turning = self.hud.pods.is_some() && self.hud_row.get() > 0.;
-        if moving || turning {
+        if moving {
             Motion::Full
-        } else if playing && matches!(self.view(), View::Playing | View::Peek | View::NowPlaying) {
+        } else if turning {
+            Motion::Runs
+        } else if self.shows_playing() {
             Motion::Slow
         } else {
             Motion::Still
         }
+    }
+
+    /// Whether something that the music moves is seen: the waveform or the progress.
+    fn shows_playing(&self) -> bool {
+        self.media.as_ref().is_some_and(|m| m.playing)
+            && match self.view() {
+                // A moon can be in its place.
+                View::Playing | View::Peek => {
+                    !self.options.config.disable_waveform && self.focus_mark.get() < 0.5
+                }
+                View::NowPlaying => {
+                    !self.shows_card() && self.agenda.page() == agenda::Page::Player
+                }
+                _ => false,
+            }
     }
 
     /// The next moment at which something happens by itself.
@@ -2740,6 +2766,66 @@ mod tests {
         i.set_media(song("a", 1));
         run(&mut i, 0.5);
         assert_eq!(i.view(), View::Playing, "the same track does not peek");
+    }
+
+    #[test]
+    fn rests_where_the_music_moves_nothing() {
+        let with = |config| {
+            let mut i = Island::new(Options {
+                config,
+                ..Options::default()
+            });
+            i.set_media(song("a", 1));
+            i
+        };
+        let mut i = with(Config {
+            disable_waveform: true,
+            ..Config::default()
+        });
+        assert_eq!(run(&mut i, 5.), Motion::Still);
+        // The player has a progress bar all the same.
+        i.open();
+        assert_eq!(run(&mut i, 3.), Motion::Slow);
+        // A swipe leads to the calendar.
+        let mut i = with(Config {
+            enable_calendar: true,
+            ..Config::default()
+        });
+        run(&mut i, 5.);
+        i.open();
+        assert_eq!(run(&mut i, 3.), Motion::Slow);
+        for page in [agenda::Page::Calendar, agenda::Page::Duo] {
+            i.agenda.turn(page);
+            run(&mut i, 3.);
+            assert_eq!(i.agenda.page(), page);
+            assert_eq!(run(&mut i, 1.), Motion::Still, "{page:?}");
+        }
+        i.agenda.turn(agenda::Page::Player);
+        assert_eq!(run(&mut i, 3.), Motion::Slow);
+    }
+
+    #[test]
+    fn does_not_listen_while_it_saves_power() {
+        let mut i = Island::new(Options {
+            config: Config {
+                use_live_waveform: true,
+                ..Config::default()
+            },
+            ..Options::default()
+        });
+        i.set_media(song("a", 1));
+        run(&mut i, 5.);
+        for saving in [false, true, false] {
+            i.save_power(saving);
+            assert_eq!(i.listens(), !saving);
+        }
+        // Headphones that turn can do with fewer pictures, but not as they come.
+        i.show_hud(Hud {
+            pods: Some(Pods::Pro),
+            ..Hud::new(HudKind::Headphones, 0.5)
+        });
+        assert_eq!(run(&mut i, 0.5), Motion::Full);
+        assert_eq!(run(&mut i, 2.), Motion::Runs);
     }
 
     #[test]

@@ -52,6 +52,10 @@ use anyhow::{Context, Result, bail};
 use player::Player;
 
 fn main() -> Result<()> {
+    // Each thread would get a part of the heap of its own, which takes 2 MB where the kernel gives
+    // memory in large pages, and the services need only a little.
+    // SAFETY: there is no other thread yet.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     let mut given = desktop::Given::default();
     let (mut font, mut player) = (String::from("Inter"), Player::none());
     let args: Vec<_> = std::env::args().skip(1).collect();

@@ -230,7 +230,8 @@ impl Painter {
 
     /// With an ellipsis if it does not fit in so many lines. It stands at the top of its place.
     fn short(&self, canvas: &Canvas, text: &str, r: Rect, style: Style, lines: usize) {
-        let mut p = self.lines(text, style, lines);
+        let p = self.lines(text, style, lines);
+        let mut p = p.borrow_mut();
         p.layout(r.w as f32);
         let high = f64::from(p.height());
         let y = if lines == 1 {
@@ -251,7 +252,8 @@ impl Painter {
             weight: Weight::NORMAL,
             ..LABEL
         };
-        let mut p = self.lines(text, style, most);
+        let p = self.lines(text, style, most);
+        let mut p = p.borrow_mut();
         p.layout(wide as f32);
         ((f64::from(p.height()) / LINE).round() as usize).clamp(1, most)
     }

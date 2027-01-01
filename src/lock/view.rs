@@ -863,9 +863,9 @@ impl Painter {
 
     /// In the middle, standing on `y`.
     fn line(&self, canvas: &Canvas, text: &str, y: f64, style: Text) {
+        let w = self.shapes.wide(text, style);
         let p = self.shapes.paragraph(text, style);
-        let w = f64::from(p.max_intrinsic_width());
-        let mut p = p;
+        let mut p = p.borrow_mut();
         p.layout(w as f32 + 1.);
         let top = y - f64::from(p.alphabetic_baseline());
         p.paint(canvas, ((-w / 2.) as f32, top as f32));
@@ -953,8 +953,7 @@ impl Painter {
         if text.is_empty() {
             return 0.;
         }
-        let p = self.shapes.paragraph(text, style);
-        f64::from(p.max_intrinsic_width()).ceil()
+        self.shapes.wide(text, style).ceil()
     }
 
     fn card(&mut self, canvas: &Canvas, view: &View, size: (f64, f64), pixels: (i32, i32)) {

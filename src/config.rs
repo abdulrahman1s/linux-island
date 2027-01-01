@@ -337,6 +337,8 @@ settings! {
     enable_battery: bool = true;
     battery_duration: f64 = 5., 2.5 to 6 step 0.5;
     notify_on_low_power_mode: bool = true;
+    /// Draw less while the power saving of the system is on.
+    save_in_low_power_mode: bool = true;
     notify_on_unplug: bool = true;
     warn_on_low_battery: bool = true;
     /// In percent.

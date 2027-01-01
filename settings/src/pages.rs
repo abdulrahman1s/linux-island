@@ -191,6 +191,8 @@ fn battery(store: &Rc<Store>) -> gtk::Box {
     card.number("battery_duration", "unit-seconds");
     card.switch("notify_on_unplug");
     card.switch("notify_on_low_power_mode");
+    card.switch("save_in_low_power_mode")
+        .info("info-save-in-low-power-mode");
     card.switch("warn_on_low_battery");
     card.number("low_battery_threshold", "unit-percent")
         .only_if(|c| c.warn_on_low_battery);

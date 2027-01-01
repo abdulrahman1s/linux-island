@@ -111,7 +111,7 @@ impl Pen<'_> {
     }
 
     fn width(&self, text: &str, style: Style) -> f64 {
-        f64::from(self.painter.paragraph(text, style).max_intrinsic_width())
+        self.painter.wide(text, style)
     }
 
     fn cut(&self, text: &str, room: f64, style: Style) -> String {
@@ -639,7 +639,7 @@ impl Painter {
             let (x, y) = cell.middle();
             let s = button.scale.get();
             let strength = if island.works(control) { 1. } else { 0.5 };
-            layer(canvas, strength, 0., || {
+            layer_at(canvas, cell, strength, 0., || {
                 scaled(canvas, (x, y), (s, s), || {
                     let hover = button.hover.get().clamp(0., 1.);
                     if hover > 0.01 {

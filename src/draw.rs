@@ -22,7 +22,8 @@ use skia_safe::{
         PlaceholderStyle, TextAlign, TextBaseline, TextDirection, TextStyle, TypefaceFontProvider,
     },
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use texts::{Laid, Texts};
 
 mod calendar;
 
@@ -31,6 +32,7 @@ static INTER: &[u8] = include_bytes!("../assets/fonts/InterVariable.ttf");
 mod card;
 mod live;
 mod small;
+mod texts;
 
 /// Between title and artist.
 /// It is drawn as a dot.
@@ -110,6 +112,24 @@ pub fn mix(a: f64, b: f64, t: f64) -> f64 {
 
 /// Everything in `draw` with this opacity and blur.
 pub fn layer(canvas: &Canvas, opacity: f64, blur: f64, draw: impl FnOnce()) {
+    layer_within(canvas, None, opacity, blur, draw);
+}
+
+/// For something that stays close to `r`: otherwise the GPU takes a picture of the whole island.
+fn layer_at(canvas: &Canvas, r: Rect, opacity: f64, blur: f64, draw: impl FnOnce()) {
+    // Letters reach below their line, and a button can be larger than its place for a moment.
+    const ROOM: f64 = 10.;
+    let room = Rect::new(r.x - ROOM, r.y - ROOM, r.w + 2. * ROOM, r.h + 2. * ROOM);
+    layer_within(canvas, Some(rect(room)), opacity, blur, draw);
+}
+
+fn layer_within(
+    canvas: &Canvas,
+    bounds: Option<SkRect>,
+    opacity: f64,
+    blur: f64,
+    draw: impl FnOnce(),
+) {
     if opacity < 0.002 {
         return;
     }
@@ -123,14 +143,18 @@ pub fn layer(canvas: &Canvas, opacity: f64, blur: f64, draw: impl FnOnce()) {
         let s = blur as f32;
         paint.set_image_filter(image_filters::blur((s, s), TileMode::Decal, None, None));
     }
-    canvas.save_layer(&SaveLayerRec::default().paint(&paint));
+    let mut how = SaveLayerRec::default().paint(&paint);
+    if let Some(bounds) = &bounds {
+        how = how.bounds(bounds);
+    }
+    canvas.save_layer(&how);
     draw();
     canvas.restore();
 }
 
 /// What SwiftUI calls blur replace: how something at `r` comes, from 0 to 1, or goes.
 fn replaced(canvas: &Canvas, p: f64, r: Rect, draw: impl FnOnce()) {
-    layer(canvas, p, 7. * (1. - p), || {
+    layer_at(canvas, r, p, 7. * (1. - p), || {
         let s = mix(0.9, 1., p);
         scaled(canvas, r.middle(), (s, s), draw);
     });
@@ -152,6 +176,15 @@ struct Picture {
     wave: Image,
     /// Its two main colours, light enough for the progress bar.
     colors: [[u8; 3]; 2],
+}
+
+/// The shape of the island.
+struct Outline {
+    /// Whether it is a pill, and its sizes.
+    of: (bool, [f64; 4]),
+    path: Path,
+    /// It was the same twice.
+    stays: bool,
 }
 
 /// A text that moves if it is too long.
@@ -196,6 +229,8 @@ pub struct Painter {
     /// On the lock screen: no artwork in the waveform, and it does not get smaller on a pause.
     pub on_glass: bool,
     pods: pods::Model,
+    texts: RefCell<Texts>,
+    outline: Option<Outline>,
 }
 
 impl Painter {
@@ -204,7 +239,7 @@ impl Painter {
         let system = FontMgr::default();
         // Inter is not installed everywhere.
         let mut own = TypefaceFontProvider::new();
-        if let Some(t) = system.new_from_data(Data::new_copy(INTER), None) {
+        if let Some(t) = system.new_from_data(Data::new_with_owner(INTER), None) {
             own.register_typeface(t, Some("Inter"));
         }
         fonts.set_asset_font_manager(Some(own.into()));
@@ -218,6 +253,8 @@ impl Painter {
             scrolls: false,
             on_glass: false,
             pods: pods::Model::default(),
+            texts: RefCell::default(),
+            outline: None,
         }
     }
 
@@ -255,15 +292,9 @@ impl Painter {
     }
 
     fn draw_island(&mut self, canvas: &Canvas, island: &Island) {
-        let (w, h, x) = island.size();
+        let (w, _, x) = island.size();
         let scale = island.scale();
-        let (top, bottom) = island.radii();
-        let shape = if island.options.pill {
-            let w = h + (w - h) * island.spread.get();
-            capsule(Rect::new(-w / 2., 0., w, h), bottom)
-        } else {
-            notch(w - 48. * (1. - island.presence.get()), h, top, bottom)
-        };
+        let shape = self.outline(island);
         canvas.save();
         canvas.scale((scale.0 as f32, scale.1 as f32));
         canvas.save();
@@ -273,7 +304,9 @@ impl Painter {
         canvas.draw_path(&shape, &fill(Color::BLACK));
         canvas.restore();
 
-        canvas.clip_path(&shape.with_offset((x as f32, 0.)), ClipOp::Intersect, true);
+        canvas.translate((x as f32, 0.));
+        canvas.clip_path(&shape, ClipOp::Intersect, true);
+        canvas.translate((-x as f32, 0.));
         let open = island.expansion.get().clamp(0., 1.);
         let row = w - x.abs() * 2.;
         layer(canvas, 1. - open, 10. * open, || {
@@ -313,6 +346,36 @@ impl Painter {
             },
         );
         canvas.restore();
+    }
+
+    /// Skia keeps the shadow of a path for as long as it is the same path. So one that stays is
+    /// not made again, and one that changes is not kept: in an opening there are a hundred.
+    fn outline(&mut self, island: &Island) -> Path {
+        let (w, h, _) = island.size();
+        let (top, bottom) = island.radii();
+        let pill = island.options.pill;
+        let wide = if pill {
+            h + (w - h) * island.spread.get()
+        } else {
+            w - 48. * (1. - island.presence.get())
+        };
+        let of = (pill, [wide, h, top, bottom]);
+        let stays = self.outline.as_ref().is_some_and(|o| o.of == of);
+        if let Some(o) = self.outline.as_ref().filter(|o| stays && o.stays) {
+            return o.path.clone();
+        }
+        let path = if pill {
+            capsule(Rect::new(-wide / 2., 0., wide, h), bottom)
+        } else {
+            notch(wide, h, top, bottom)
+        };
+        let path = path.with_is_volatile(!stays);
+        self.outline = Some(Outline {
+            of,
+            path: path.clone(),
+            stays,
+        });
+        path
     }
 
     /// Artwork and waveform. They come out of the notch and go back there.
@@ -618,8 +681,8 @@ impl Painter {
         } else {
             left - 5.
         };
-        let sign_width = f64::from(self.paragraph("%", sign).max_intrinsic_width());
-        let used = f64::from(self.paragraph(&number, style).max_intrinsic_width());
+        let sign_width = self.wide("%", sign);
+        let used = self.wide(&number, style);
         let right = if rtl {
             right - 48. + used + sign_width
         } else {
@@ -656,7 +719,7 @@ impl Painter {
                 ..LABEL
             };
             let text = format!("{:.0}", island.hud.filled().max(0.) * 100.);
-            let w = f64::from(self.paragraph(&text, style).max_intrinsic_width());
+            let w = self.wide(&text, style);
             let r = Rect::new(bar.right() - w, middle - 9., w, 18.);
             self.text(
                 canvas,
@@ -787,7 +850,7 @@ impl Painter {
             canvas.translate((0., (-6. * (1. - p)) as f32));
             scaled(canvas, (0., y), (mix(0.75, 1., p), p), || {
                 // The note and the text are in the middle together.
-                let w = f64::from(self.paragraph(&text, style).max_intrinsic_width());
+                let w = self.wide(&text, style);
                 let middle = if w + 15. < room.w { -7.25 * side } else { 0. };
                 let room = Rect::new(room.x - middle, room.y, room.w, room.h);
                 let used = self.moving(canvas, island, Line::Peek, &text, room, style, 0.);
@@ -860,9 +923,7 @@ impl Painter {
         // Both start over together.
         let longest = lines
             .iter()
-            .map(|(_, _, text, style)| {
-                f64::from(self.paragraph(text, *style).max_intrinsic_width())
-            })
+            .map(|(_, _, text, style)| self.wide(text, *style))
             .filter(|w| w + 4.5 > at[0].w)
             .fold(0., f64::max);
         for ((line, old, new, style), r) in lines.into_iter().zip(at) {
@@ -979,7 +1040,7 @@ impl Painter {
             }
             canvas.restore();
         };
-        layer(canvas, strength, 0., || {
+        layer_at(canvas, cell, strength, 0., || {
             scaled(canvas, (x, y), (s, s), draw)
         });
     }
@@ -998,7 +1059,7 @@ impl Painter {
         let size = mix(0.85, 1., playing);
         let image = self.picture(island, id).image.clone();
         let shape = squircle(r, radius);
-        layer(canvas, mix(0.6, 1., playing).clamp(0., 1.), 0., || {
+        layer_at(canvas, r, mix(0.6, 1., playing).clamp(0., 1.), 0., || {
             scaled(canvas, r.middle(), (size * width, size), || {
                 canvas.save();
                 canvas.clip_path(&shape, None, true);
@@ -1160,18 +1221,31 @@ impl Painter {
         })
     }
 
-    pub fn paragraph(&self, text: &str, s: Style) -> Paragraph {
-        self.build(text, s, ParagraphStyle::new().set_max_lines(1))
+    /// Whoever draws it gives it a width first.
+    pub fn paragraph(&self, text: &str, s: Style) -> Laid {
+        self.texts.borrow_mut().get(text, s, 0, || {
+            self.build(text, s, ParagraphStyle::new().set_max_lines(1))
+        })
+    }
+
+    /// In one line.
+    pub fn wide(&self, text: &str, s: Style) -> f64 {
+        self.paragraph(text, s)
+            .borrow()
+            .max_intrinsic_width()
+            .into()
     }
 
     /// Several, with an ellipsis at the end of the last one.
-    fn lines(&self, text: &str, s: Style, most: usize) -> Paragraph {
-        let mut style = ParagraphStyle::new();
-        style.set_max_lines(most).set_ellipsis("…");
-        if is_arabic(text) {
-            style.set_text_direction(TextDirection::RTL);
-        }
-        self.build(text, s, &mut style)
+    fn lines(&self, text: &str, s: Style, most: usize) -> Laid {
+        self.texts.borrow_mut().get(text, s, most, || {
+            let mut style = ParagraphStyle::new();
+            style.set_max_lines(most).set_ellipsis("…");
+            if is_arabic(text) {
+                style.set_text_direction(TextDirection::RTL);
+            }
+            self.build(text, s, &mut style)
+        })
     }
 
     fn build(&self, text: &str, s: Style, style: &mut ParagraphStyle) -> Paragraph {
@@ -1226,9 +1300,11 @@ impl Painter {
     }
 
     pub fn text(&self, canvas: &Canvas, text: &str, r: Rect, style: Style) {
-        let mut p = self.paragraph(text, style);
-        p.layout((r.w as f32).max(p.max_intrinsic_width() + 1.));
-        let over = (f64::from(p.max_intrinsic_width()) + 1. - r.w).max(0.);
+        let p = self.paragraph(text, style);
+        let mut p = p.borrow_mut();
+        let w = p.max_intrinsic_width();
+        p.layout((r.w as f32).max(w + 1.));
+        let over = (f64::from(w) + 1. - r.w).max(0.);
         // One that does not fit ends outside on the far side.
         let x = match style.align {
             TextAlign::Right => r.x - over,
@@ -1268,8 +1344,7 @@ impl Painter {
             align: TextAlign::Left,
             ..style
         };
-        let p = self.paragraph(text, style_left);
-        let w = f64::from(p.max_intrinsic_width());
+        let w = self.wide(text, style_left);
         if w + PAD <= r.w {
             let r = match style.align {
                 TextAlign::Center => r,
@@ -1283,7 +1358,8 @@ impl Painter {
         let part = (t * SPEED / w).clamp(0., 1.);
         self.scrolls = true;
 
-        let mut p = p;
+        let p = self.paragraph(text, style_left);
+        let mut p = p.borrow_mut();
         p.layout((w + 1.) as f32);
         let y = r.y + (r.h - f64::from(p.height())) / 2.;
         // Arabic is read from the right, so it moves to the right.

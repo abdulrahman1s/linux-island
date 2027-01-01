@@ -606,6 +606,79 @@ mod tests {
         assert_eq!(events, [Event::LowPower(true)]);
     }
 
+    /// Runs itself again on a bus of its own, so that it never touches the profile of the user.
+    #[test]
+    fn follows_the_profile_on_a_private_bus() {
+        const INSIDE: &str = "LINUX_ISLAND_TEST_BUS";
+        if std::env::var_os(INSIDE).is_some() {
+            return on_private_bus();
+        }
+        let run = std::process::Command::new("dbus-run-session")
+            .args(["--", "sh", "-c"])
+            .arg("DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec \"$@\"")
+            .arg("sh")
+            .arg(std::env::current_exe().unwrap())
+            .args(["follows_the_profile_on_a_private_bus", "--nocapture"])
+            .env(INSIDE, "1")
+            .status();
+        match run {
+            Ok(status) => assert!(status.success()),
+            Err(e) => eprintln!("skipped, no dbus-run-session: {e}"),
+        }
+    }
+
+    fn on_private_bus() {
+        let (ready, started) = channel();
+        // It says `balanced` to all questions. Changes come as signals.
+        thread::spawn(move || {
+            zbus::block_on(async {
+                let c = Connection::session().await.unwrap();
+                let mut stream = MessageStream::from(&c);
+                c.request_name(PROFILES).await.unwrap();
+                ready.send(c.clone()).unwrap();
+                while let Some(Ok(m)) =
+                    std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)).await
+                {
+                    if m.message_type() == Type::MethodCall {
+                        let all = HashMap::from([("ActiveProfile", Variant::from("balanced"))]);
+                        c.reply(&m.header(), &all).await.unwrap();
+                    }
+                }
+            });
+        });
+        let service = started.recv().unwrap();
+        let choose = |profile: &str| {
+            let new = HashMap::from([("ActiveProfile", Variant::from(profile))]);
+            let body = (PROFILES, new, Vec::<String>::new());
+            let none = None::<&str>;
+            zbus::block_on(service.emit_signal(
+                none,
+                PROFILES_PATH,
+                PROPERTIES,
+                "PropertiesChanged",
+                &body,
+            ))
+            .unwrap();
+        };
+        let (sender, got) = channel();
+        let _handle = start(0.1, move |event| sender.send(event).is_ok()).unwrap();
+        let next = || got.recv_timeout(Duration::from_secs(5)).unwrap();
+        let state = |low_power| {
+            Event::State(State {
+                low_power,
+                ..State::default()
+            })
+        };
+        assert_eq!(next(), state(false));
+        for (profile, on) in [("power-saver", true), ("performance", false)] {
+            choose(profile);
+            assert_eq!([next(), next()], [state(on), Event::LowPower(on)]);
+        }
+        // Another one that does not save is no news.
+        choose("balanced");
+        assert!(got.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
     #[test]
     fn reads_the_battery() {
         let mut all = Properties::from([
