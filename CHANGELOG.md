@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.2](https://github.com/abdulrahman1s/linux-island/compare/v0.2.1...v0.2.2) (2027-01-01)
+
+### Bug Fixes
+
+* progress of a Steam game that comes with a runtime ([a72a2c9](https://github.com/abdulrahman1s/linux-island/commit/a72a2c9437874371750dc52ae842b6df283b7570))
+
 ## [0.2.1](https://github.com/abdulrahman1s/linux-island/compare/v0.2.0...v0.2.1) (2027-01-01)
 
 ### Performance Improvements
