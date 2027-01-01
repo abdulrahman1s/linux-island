@@ -7,9 +7,10 @@
 
 use super::Options;
 use super::background::Background;
-use super::keyboard::Keyboard;
+use super::keyboard::{Keyboard, Layout};
 use super::power::{Buttons, Choice};
 use super::prompt::{Notice, Prompt};
+use super::secret::Secret;
 use crate::config::{Config, Speed};
 use crate::draw::{
     self, Painter as Shapes, Style as Text, fill, layer, mix, rect, scaled, squircle, stroke, white,
@@ -233,11 +234,16 @@ const VOLUME_ROW: f64 = 32.;
 /// For the player: the pointer is not on it.
 const AWAY: (f64, f64) = (0., -10_000.);
 const RADIUS: f64 = 30.;
+/// How wide the field is, and what is typed in it.
+const FIELD: f64 = 250.;
+const TYPED: f64 = 142.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Hit {
     /// The name of the keyboard layout.
     Layout,
+    /// The eye in the field.
+    Reveal,
     Media(Action),
     /// The user or the field.
     Password,
@@ -304,7 +310,10 @@ pub struct View {
     checks: bool,
     finger: bool,
     caps_lock: bool,
-    layout: Option<String>,
+    layout: Option<Layout>,
+    /// The password, while it can be read, and the number of its last change.
+    revealed: Option<Secret>,
+    edits: u32,
     notice: Option<Notice>,
     shakes: u32,
     shake_at: f64,
@@ -361,6 +370,8 @@ impl View {
             finger: false,
             caps_lock: false,
             layout: None,
+            revealed: None,
+            edits: 0,
             notice: None,
             shakes: 0,
             shake_at: f64::MIN,
@@ -558,6 +569,10 @@ impl View {
         self.finger = prompt.finger;
         self.caps_lock = keyboard.caps_lock();
         self.layout = keyboard.layout();
+        if prompt.edits != self.edits || prompt.revealed().is_some() != self.revealed.is_some() {
+            self.edits = prompt.edits;
+            self.revealed = prompt.revealed().map(Secret::copy);
+        }
         self.notice = prompt.notice().cloned();
         if prompt.shakes != self.shakes {
             self.shakes = prompt.shakes;
@@ -607,6 +622,9 @@ impl View {
             f64::from(self.notice.is_some() || self.caps_lock),
             f64::from(self.caret()),
             f64::from(self.active.is_some()),
+            f64::from(self.caps_lock),
+            // Not the password itself, which would stay in memory with this.
+            self.revealed.as_ref().map_or(-1., |_| self.edits.into()),
             self.label.get(),
         ];
         numbers.extend(self.lights.iter().map(Animated::get));
@@ -625,7 +643,10 @@ impl View {
                 self.clock.date.clone(),
                 self.user.name.clone(),
                 self.hint(),
-                self.layout.clone().unwrap_or_default(),
+                self.layout
+                    .as_ref()
+                    .map(|l| l.name.clone())
+                    .unwrap_or_default(),
                 self.labelled.clone(),
             ],
             widgets,
@@ -715,7 +736,24 @@ impl View {
 
     /// From the picture of the user to the field.
     fn password_at(&self, (_, h): (f64, f64)) -> Rect {
-        Rect::new(-110., h - 168., 220., 125.)
+        Rect::new(-FIELD / 2., h - 168., FIELD, 125.)
+    }
+
+    const fn field_at(h: f64) -> Rect {
+        Rect::new(-FIELD / 2., h - 75.5, FIELD, 28.)
+    }
+
+    /// In the field: the layout where the line starts, the eye at the other end.
+    fn badge_at(h: f64) -> Rect {
+        at_start(Rect {
+            w: 42.,
+            ..Self::field_at(h)
+        })
+    }
+
+    fn eye_at(h: f64) -> Rect {
+        let f = Self::field_at(h);
+        at_start(Rect::new(f.x + f.w - 34., f.y, 34., f.h))
     }
 
     pub fn pointer(
@@ -726,11 +764,19 @@ impl View {
         now: f64,
     ) -> Option<Hit> {
         let at = (x - size.0 / 2., y);
-        if matches!(what, Pointer::Down)
-            && self.layout.is_some()
-            && self.layout_at(size).contains(at)
-        {
-            return Some(Hit::Layout);
+        let field = self.field.target() > 0.;
+        if matches!(what, Pointer::Down) {
+            let layout = if field {
+                Self::badge_at(size.1)
+            } else {
+                self.layout_at(size)
+            };
+            if self.layout.is_some() && layout.contains(at) {
+                return Some(Hit::Layout);
+            }
+            if field && !self.checks && Self::eye_at(size.1).contains(at) {
+                return Some(Hit::Reveal);
+            }
         }
         let button = Choice::ALL
             .into_iter()
@@ -1232,18 +1278,54 @@ impl Painter {
             let y = h - 57. + if below { 30. * typed } else { 0. };
             shaded(canvas, || self.line(canvas, &view.hint(), y, hint));
         });
-        layer(canvas, typed, 0., || self.field(canvas, view, h - 61.5));
+        if let Some(layout) = view.layout.as_ref().filter(|_| !below) {
+            layer(canvas, typed, 0., || {
+                shaded(canvas, || self.line(canvas, &layout.name, h - 27., hint));
+            });
+        }
+        layer(canvas, typed, 0., || self.field(canvas, view, h));
     }
 
     /// A dot for each letter. E: no capture shows it while one types.
-    fn field(&self, canvas: &Canvas, view: &View, y: f64) {
-        let at = Rect::new(-80., y - 14., 160., 28.);
+    fn field(&self, canvas: &Canvas, view: &View, h: f64) {
+        let at = View::field_at(h);
+        let y = at.middle().1;
         let active = view.active.is_some();
         let light = if active { 0.3 } else { 0.22 };
         canvas.draw_path(&squircle(at, 14.), &fill(white(light)));
         if active {
             let ring = Rect::new(at.x - 1., at.y - 1., at.w + 2., at.h + 2.);
             canvas.draw_path(&squircle(ring, 15.), &stroke(white(0.85), 1.5));
+        }
+        if let Some(layout) = &view.layout {
+            let style = Text {
+                size: 11.,
+                weight: Weight::BOLD,
+                color: Color::WHITE,
+                kerning: 0.,
+                align: TextAlign::Center,
+            };
+            let wide = (self.width(&layout.short, style) + 11.).max(26.);
+            let start = at_start(Rect::new(at.x + 7., y - 9., wide, 18.));
+            canvas.draw_path(&squircle(start, 9.), &fill(white(0.28)));
+            self.shapes.text(canvas, &layout.short, start, style);
+        }
+        let end = View::eye_at(h).middle().0;
+        let icon = |icon: Icon, x: f64, size: f64, color: Color| {
+            canvas.save();
+            canvas.translate((x as f32, y as f32));
+            icon.draw(canvas, size, color);
+            canvas.restore();
+        };
+        // It crosses out what is to be seen now, so it says what is, not what a click does.
+        let (eye, light) = if view.revealed.is_some() {
+            (Icon::Eye, 1.)
+        } else {
+            (Icon::EyeSlash, 0.65)
+        };
+        icon(eye, end, 16., white(light));
+        if view.caps_lock {
+            icon(Icon::CapsLock, end - end.signum() * 21., 14., Color::WHITE);
         }
         if view.checks {
             // It is out of sight that it was typed, so three dots say that something happens.
@@ -1257,13 +1339,29 @@ impl Painter {
         } else {
             1.
         };
+        if let Some(password) = view.revealed.as_ref().filter(|p| !p.is_empty()) {
+            let style = Text {
+                size: 14.,
+                weight: Weight::MEDIUM,
+                color: Color::WHITE,
+                kerning: 0.,
+                align: TextAlign::Left,
+            };
+            let place = Rect::new(-TYPED / 2., at.y, TYPED, at.h);
+            let (wide, left) = self.shapes.secret(canvas, password.text(), place, style);
+            if view.caret() {
+                let x = (wide / 2. + 3.) * if left { -1. } else { 1. };
+                caret(canvas, x, y);
+            }
+            return;
+        }
         let n = view.letters.min(13) as f64;
         for i in 0..view.letters.min(13) {
             let x = (i as f64 - (n - 1.) / 2.) * 10.5;
             canvas.draw_circle((x as f32, y as f32), 3.5, &fill(Color::WHITE));
         }
         // After the last dot, or before the text that says what belongs here.
-        let caret = if view.letters > 0 {
+        let end = if view.letters > 0 {
             (n - 1.) / 2. * 10.5 + 8.
         } else {
             let style = Text {
@@ -1278,9 +1376,7 @@ impl Painter {
             -self.width(&text, style) / 2. - 4.
         };
         if view.caret() {
-            let x = (side * caret) as f32;
-            let line = stroke(Color::WHITE, 1.5);
-            canvas.draw_line((x, y as f32 - 7.), (x, y as f32 + 7.), &line);
+            caret(canvas, side * end, y);
         }
     }
 
@@ -1332,7 +1428,9 @@ impl Painter {
     }
 
     fn layout(&self, canvas: &Canvas, view: &View, size: (f64, f64)) {
-        let Some(name) = &view.layout else { return };
+        let Some(Layout { name, .. }) = &view.layout else {
+            return;
+        };
         let style = Text {
             size: 13.,
             weight: Weight::MEDIUM,
@@ -1344,8 +1442,11 @@ impl Painter {
                 TextAlign::Right
             },
         };
-        shaded(canvas, || {
-            self.shapes.text(canvas, name, view.layout_at(size), style);
+        // The field has it too.
+        layer(canvas, 1. - view.field.get().clamp(0., 1.), 0., || {
+            shaded(canvas, || {
+                self.shapes.text(canvas, name, view.layout_at(size), style);
+            });
         });
     }
 
@@ -1373,6 +1474,20 @@ impl Painter {
         });
         canvas.restore();
     }
+}
+
+/// For texts that go to the left it is on the other side.
+fn at_start(r: Rect) -> Rect {
+    if i18n::language().right_to_left {
+        r.mirrored()
+    } else {
+        r
+    }
+}
+
+fn caret(canvas: &Canvas, x: f64, y: f64) {
+    let (x, y) = (x as f32, y as f32);
+    canvas.draw_line((x, y - 7.), (x, y + 7.), &stroke(Color::WHITE, 1.5));
 }
 
 /// What `draw` shows is added to what is behind it, as light.
@@ -1790,6 +1905,38 @@ mod tests {
         let hit = v.pointer(&Pointer::Down, at((0., size.1 - 61.)), size, 3.);
         assert_eq!(hit, Some(Hit::Password));
         assert_eq!(v.pointer(&Pointer::Down, at((0., 300.)), size, 3.), None);
+    }
+
+    #[test]
+    fn the_field_has_a_layout_and_an_eye() {
+        let size = (1344., 873.);
+        let (mut v, mut p, k) = (view(), Prompt::new(), Keyboard::new());
+        run(&mut v, 3.);
+        let at = |r: Rect| (r.middle().0 + size.0 / 2., r.middle().1);
+        let (eye, badge) = (at(View::eye_at(size.1)), at(View::badge_at(size.1)));
+        let hit = v.pointer(&Pointer::Down, eye, size, 3.);
+        assert_eq!(hit, Some(Hit::Password), "there is no eye yet");
+        p.key(Key::Type, "aس".as_bytes(), v.now);
+        v.show(&p, &k, v.now);
+        v.layout = Some(Layout {
+            name: "Arabic".into(),
+            short: "AR".into(),
+        });
+        let click = |v: &mut View, at| v.pointer(&Pointer::Down, at, size, 3.);
+        assert_eq!(click(&mut v, eye), Some(Hit::Reveal));
+        assert_eq!(click(&mut v, badge), Some(Hit::Layout));
+        assert_eq!(click(&mut v, (size.0 / 2., eye.1)), Some(Hit::Password));
+        p.reveal(v.now);
+        v.show(&p, &k, v.now);
+        assert_eq!(v.revealed.as_ref().unwrap().text(), "aس");
+        let before = v.looks(1.);
+        p.key(Key::Backspace, b"", v.now);
+        p.key(Key::Type, b"b", v.now);
+        v.show(&p, &k, v.now);
+        assert!(v.looks(1.) != before, "as long, but another one");
+        p.reveal(v.now);
+        v.show(&p, &k, v.now);
+        assert!(v.revealed.is_none());
     }
 
     #[test]

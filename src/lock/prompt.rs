@@ -63,6 +63,10 @@ pub struct Prompt {
     pub finger: bool,
     /// The field is there to type in, since the last key.
     active: Option<f64>,
+    /// The password can be read, since the last key.
+    revealed: Option<f64>,
+    /// Counts what changes the password.
+    pub edits: u32,
 }
 
 /// PAM itself waits two seconds after a wrong password. This is what comes on top of it.
@@ -78,6 +82,8 @@ const fn pause(failures: u32) -> u32 {
 const NOTICE: f64 = 4.;
 /// An empty field that nobody types in goes after this.
 const UNUSED: f64 = 30.;
+/// A password that can be read is hidden again after this, as its user may have left.
+const REVEALED: f64 = 20.;
 
 impl Prompt {
     pub fn new() -> Self {
@@ -92,6 +98,8 @@ impl Prompt {
             shakes: 0,
             finger: false,
             active: None,
+            revealed: None,
+            edits: 0,
         }
     }
 
@@ -108,6 +116,19 @@ impl Prompt {
         self.secret.letters()
     }
 
+    /// The eye was pressed: shows the password or hides it again.
+    pub fn reveal(&mut self, now: f64) {
+        if self.state == State::Typing {
+            self.revealed = self.revealed.is_none().then_some(now);
+            self.active = Some(now);
+        }
+    }
+
+    /// The password, if it is to be seen.
+    pub fn revealed(&self) -> Option<&Secret> {
+        self.revealed.map(|_| &self.secret)
+    }
+
     pub const fn notice(&self) -> Option<&Notice> {
         self.notice.as_ref()
     }
@@ -116,7 +137,12 @@ impl Prompt {
     pub fn next_event(&self) -> Option<f64> {
         let notice = self.notice.as_ref().map(|_| self.notice_until);
         let unused = self.active.filter(|_| self.is_unused()).map(|t| t + UNUSED);
-        notice.into_iter().chain(unused).min_by(f64::total_cmp)
+        let revealed = self.revealed.map(|t| t + REVEALED);
+        notice
+            .into_iter()
+            .chain(unused)
+            .chain(revealed)
+            .min_by(f64::total_cmp)
     }
 
     fn is_unused(&self) -> bool {
@@ -144,7 +170,8 @@ impl Prompt {
         let notice =
             self.notice.is_some() && now >= self.notice_until && self.notice.take().is_some();
         let unused = self.is_unused() && self.active.take_if(|t| now >= *t + UNUSED).is_some();
-        notice || unused
+        let hidden = self.revealed.take_if(|t| now >= *t + REVEALED).is_some();
+        notice || unused || hidden
     }
 
     fn tell(&mut self, notice: Notice, now: f64) {
@@ -170,16 +197,22 @@ impl Prompt {
             self.notice = None;
         }
         self.active = Some(now);
+        self.revealed = self.revealed.map(|_| now);
+        self.edits += 1;
         match key {
             Key::Type => {
                 self.secret.push(text);
             }
             Key::Backspace => self.secret.pop(),
-            Key::Escape if self.secret.is_empty() => self.active = None,
+            Key::Escape if self.secret.is_empty() => {
+                self.active = None;
+                self.revealed = None;
+            }
             Key::Clear | Key::Escape => self.secret.clear(),
             Key::Enter if now >= self.closed_until && !self.secret.is_empty() => {
                 self.tries += 1;
                 self.state = State::Checking(self.tries);
+                self.revealed = None;
                 let secret = std::mem::replace(&mut self.secret, Secret::new());
                 return Do::Check(self.tries, secret);
             }
@@ -240,6 +273,7 @@ impl Prompt {
         self.secret.clear();
         self.notice = None;
         self.active = None;
+        self.revealed = None;
         self.state = State::Open;
     }
 }
@@ -323,6 +357,27 @@ mod tests {
         assert!(!p.tick(90.), "it is checked");
         p.answer(1, Answer::No(None), 91.);
         assert_eq!(p.active(), Some(91.), "for the next try");
+    }
+
+    #[test]
+    fn the_password_is_seen_only_as_long_as_one_types() {
+        let mut p = Prompt::new();
+        let seen = |p: &Prompt| p.revealed().map(|s| s.bytes().to_vec());
+        p.key(Key::Type, b"ab", 0.);
+        assert_eq!(seen(&p), None);
+        p.reveal(1.);
+        p.key(Key::Type, b"c", 15.);
+        assert_eq!(seen(&p), Some(b"abc".to_vec()));
+        assert!(!p.tick(34.) && p.next_event() == Some(35.));
+        assert!(p.tick(35.) && seen(&p).is_none() && p.letters() == 3);
+        p.reveal(40.);
+        p.reveal(41.);
+        assert_eq!(seen(&p), None, "pressed twice");
+        p.reveal(42.);
+        assert!(matches!(p.key(Key::Enter, b"", 43.), Do::Check(..)));
+        p.reveal(43.);
+        p.answer(1, Answer::No(None), 44.);
+        assert_eq!(seen(&p), None, "the next try starts hidden");
     }
 
     #[test]

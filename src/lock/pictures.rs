@@ -34,6 +34,9 @@ pub fn draw(folder: &Path) -> Result<()> {
         ("lock-plain", Style::Glass, 8),
         ("lock-field", Style::Glass, 9),
         ("lock-power", Style::Glass, 10),
+        ("lock-typed", Style::Glass, 11),
+        ("lock-revealed", Style::Glass, 12),
+        ("lock-revealed-long", Style::Glass, 13),
     ] {
         let mut options = Options {
             style,
@@ -42,7 +45,10 @@ pub fn draw(folder: &Path) -> Result<()> {
         options.config.show_volume_control = what == 5;
         options.config.enable_lock_screen = what != 8;
         let mut view = View::new(&options);
-        let (mut prompt, keyboard) = (Prompt::new(), Keyboard::new());
+        let (mut prompt, mut keyboard) = (Prompt::new(), Keyboard::new());
+        if what > 10 {
+            keyboard.pretend("us,ara", what == 12, what != 12);
+        }
         let mut now = 0.;
         let run = |view: &mut View, now: &mut f64, seconds: f64| {
             for _ in 0..(seconds * 120.) as u32 {
@@ -105,6 +111,13 @@ pub fn draw(folder: &Path) -> Result<()> {
         if what == 9 {
             // So that the line in it is there after the next 1.5 seconds.
             prompt.key(Key::Enter, b"", now + 0.2);
+        }
+        if what > 10 {
+            let text = ["Example-7", "مثال", "a long example of a password"][what - 11];
+            prompt.key(Key::Type, text.as_bytes(), now + 0.2);
+        }
+        if what > 11 {
+            prompt.reveal(now + 0.2);
         }
         if what == 10 {
             view.power.press(Choice::ShutDown, now);

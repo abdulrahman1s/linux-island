@@ -754,7 +754,7 @@ fn region(name: &str) -> Option<&str> {
 }
 
 /// Different for each layout of the list.
-fn short_layout(all: &[String], index: usize) -> String {
+pub fn short_layout(all: &[String], index: usize) -> String {
     let short = language(&all[index]);
     let same: Vec<_> = (0..all.len())
         .filter(|i| language(&all[*i]) == short)

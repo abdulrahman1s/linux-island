@@ -44,12 +44,18 @@ impl Secret {
         }
     }
 
+    pub fn copy(&self) -> Self {
+        let mut copy = Self::new();
+        copy.push(self.bytes());
+        copy
+    }
+
     pub fn bytes(&self) -> &[u8] {
         // SAFETY: `len` bytes were written.
         unsafe { slice::from_raw_parts(self.at, self.len) }
     }
 
-    fn text(&self) -> &str {
+    pub fn text(&self) -> &str {
         std::str::from_utf8(self.bytes()).unwrap_or_default()
     }
 

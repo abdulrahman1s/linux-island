@@ -3,6 +3,7 @@
 
 use super::prompt::Key;
 use super::secret::wipe;
+use crate::niri::short_layout;
 use std::{os::fd::OwnedFd, time::Duration};
 use xkbcommon::xkb::{self, Keysym, compose};
 
@@ -47,6 +48,14 @@ impl Drop for Stroke {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// "English (US)"
+    pub name: String,
+    /// "EN", as the island has it.
+    pub short: String,
+}
+
 pub struct Keyboard {
     context: xkb::Context,
     state: Option<xkb::State>,
@@ -54,6 +63,8 @@ pub struct Keyboard {
     /// Chosen here: shortcuts of the compositor do nothing while the screen is locked, and a
     /// password in another alphabet could not be typed.
     layout: Option<u32>,
+    /// All of the keymap. They are asked for with each frame.
+    layouts: Vec<Layout>,
     masks: [u32; 4],
     delay: Duration,
     gap: Option<Duration>,
@@ -76,6 +87,7 @@ impl Keyboard {
                 .ok()
                 .map(|t| compose::State::new(&t, compose::STATE_NO_FLAGS)),
             layout: None,
+            layouts: Vec::new(),
             masks: [0; 4],
             delay: Duration::from_millis(600),
             gap: None,
@@ -103,8 +115,28 @@ impl Keyboard {
 
     fn set(&mut self, keymap: &xkb::Keymap) {
         self.state = Some(xkb::State::new(keymap));
+        // Not `layouts()`: that crashes if one has no name, as in keymaps of programs that type.
+        let names: Vec<String> = (0..keymap.num_layouts())
+            .map(|i| keymap.layout_get_name(i).to_owned())
+            .collect();
+        self.layouts = (0..names.len())
+            .map(|i| Layout {
+                name: names[i].clone(),
+                short: short_layout(&names, i),
+            })
+            .collect();
         self.layout = None;
         self.update();
+    }
+
+    /// For pictures.
+    pub fn pretend(&mut self, layouts: &str, second: bool, caps_lock: bool) {
+        let flags = xkb::COMPILE_NO_FLAGS;
+        let keymap = xkb::Keymap::new_from_names(&self.context, "", "", layouts, "", None, flags);
+        if let Some(k) = keymap {
+            self.set(&k);
+            self.set_modifiers(0, 0, u32::from(caps_lock) * 2, second.into());
+        }
     }
 
     pub fn set_modifiers(&mut self, pressed: u32, latched: u32, locked: u32, layout: u32) {
@@ -140,12 +172,13 @@ impl Keyboard {
         self.is(xkb::MOD_NAME_CAPS)
     }
 
-    /// The name of the layout, if there are several.
-    pub fn layout(&self) -> Option<String> {
+    /// The layout, if there are several.
+    pub fn layout(&self) -> Option<Layout> {
         let s = self.state.as_ref()?;
-        let keymap = s.get_keymap();
-        let active = s.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE);
-        (keymap.num_layouts() > 1).then(|| keymap.layout_get_name(active).to_owned())
+        let active = s.serialize_layout(xkb::STATE_LAYOUT_EFFECTIVE) as usize;
+        (self.layouts.len() > 1)
+            .then(|| self.layouts.get(active).cloned())
+            .flatten()
     }
 
     pub fn next_layout(&mut self) {
@@ -287,7 +320,31 @@ mod tests {
         assert_eq!(typed(&mut k, SPACE), "", "the next layout");
         k.set_modifiers(0, 0, 0, 1);
         assert_eq!(typed(&mut k, Q), "q");
-        assert!(k.layout().unwrap().contains("English"));
+        let layout = k.layout().unwrap();
+        assert!(layout.name.contains("English") && layout.short == "EN");
+    }
+
+    #[test]
+    fn layouts_without_names() {
+        let mut k = Keyboard::new();
+        let text = r#"xkb_keymap {
+            xkb_keycodes { minimum = 8; maximum = 255; <A> = 24; };
+            xkb_types { type "ONE_LEVEL" { modifiers = none; map[none] = Level1; }; };
+            xkb_compatibility { };
+            xkb_symbols { key <A> { [ q ], [ w ] }; };
+        };"#;
+        let format = xkb::KEYMAP_FORMAT_TEXT_V1;
+        let keymap = xkb::Keymap::new_from_string(
+            &k.context,
+            text.to_owned(),
+            format,
+            xkb::COMPILE_NO_FLAGS,
+        );
+        k.set(&keymap.unwrap());
+        assert_eq!(typed(&mut k, Q), "q");
+        assert_eq!(k.layout().unwrap().short, "1");
+        k.next_layout();
+        assert_eq!(k.layout().unwrap().short, "2");
     }
 
     #[test]

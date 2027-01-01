@@ -1315,6 +1315,28 @@ impl Painter {
         paint(canvas, &p, x, y);
     }
 
+    /// In the middle, or with its end to be seen if it does not fit. Nothing of it is kept for the
+    /// next time. Returns its width, and whether it goes to the left.
+    pub fn secret(&self, canvas: &Canvas, text: &str, r: Rect, style: Style) -> (f64, bool) {
+        let mut fonts = self.fonts.clone();
+        fonts.paragraph_cache_mut().turn_on(false);
+        let mut p = self.build(text, style, ParagraphStyle::new().set_max_lines(1));
+        let w = f64::from(p.max_intrinsic_width());
+        p.layout(w as f32 + 1.);
+        fonts.paragraph_cache_mut().turn_on(true);
+        let left = is_arabic(text);
+        let x = match (w <= r.w, left) {
+            (true, _) => r.x + (r.w - w) / 2.,
+            (false, true) => r.x,
+            (false, false) => r.x + r.w - w,
+        };
+        canvas.save();
+        canvas.clip_rect(rect(r), None, true);
+        paint(canvas, &p, x, r.y + (r.h - f64::from(p.height())) / 2.);
+        canvas.restore();
+        (w.min(r.w), left)
+    }
+
     /// A text that goes round and round if it does not fit. Returns its width.
     #[expect(clippy::too_many_arguments)]
     fn moving(

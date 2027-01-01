@@ -13,7 +13,10 @@ use std::{
     pin::Pin,
     process::{Child, Command, Stdio},
     ptr,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -407,13 +410,28 @@ const BUS: &str = "org.freedesktop.DBus";
 const MOST_FINGERS: u32 = 5;
 const REST: Duration = Duration::from_millis(250);
 
+/// What one watch leaves to the next.
+#[derive(Default)]
+pub struct Past {
+    /// Wrong fingers since the lock. A reader that goes and comes back gives no new tries.
+    wrong: AtomicU32,
+    /// So that the same is not written down each second.
+    error: Mutex<String>,
+}
+
 /// Waits for a finger in a thread, until one is right or the reader cannot be used.
-pub fn watch_finger(say: impl Fn(Finger) -> bool + Send + 'static) -> Result<()> {
+pub fn watch_finger(past: Arc<Past>, say: impl Fn(Finger) -> bool + Send + 'static) -> Result<()> {
     thread::Builder::new()
         .name("finger".into())
         .spawn(move || {
-            let end = zbus::block_on(fingers(&say)).unwrap_or_else(|e| {
-                eprintln!("fingerprint: {e}");
+            let end = zbus::block_on(fingers(&past.wrong, &say)).unwrap_or_else(|e| {
+                let text = e.to_string();
+                if let Ok(mut last) = past.error.lock()
+                    && *last != text
+                {
+                    eprintln!("fingerprint: {text}");
+                    *last = text;
+                }
                 match &e {
                     zbus::Error::MethodError(name, ..) => refusal(name.as_str()),
                     _ => Finger::Nothing,
@@ -427,7 +445,12 @@ pub fn watch_finger(say: impl Fn(Finger) -> bool + Send + 'static) -> Result<()>
 /// What an error of fprintd means for now.
 fn refusal(name: &str) -> Finger {
     match name.rsplit('.').next() {
-        Some("AlreadyInUse" | "ClaimDevice" | "Internal" | "NoReply") => Finger::Busy,
+        // One under the lid is hidden while that is closed, and has another path afterwards.
+        Some(
+            "NoSuchDevice" | "UnknownObject" | "UnknownMethod" | "UnknownInterface"
+            | "NameHasNoOwner" | "AlreadyInUse" | "ClaimDevice" | "Internal" | "NoReply"
+            | "Timeout" | "TimedOut",
+        ) => Finger::Busy,
         // Also if there is no fprintd at all.
         _ => Finger::Nothing,
     }
@@ -441,9 +464,8 @@ struct Reader {
     device: OwnedObjectPath,
 }
 
-async fn fingers(say: &impl Fn(Finger) -> bool) -> zbus::Result<Finger> {
+async fn fingers(wrong: &AtomicU32, say: &impl Fn(Finger) -> bool) -> zbus::Result<Finger> {
     let mut r = Reader::new().await?;
-    let mut wrong = 0;
     loop {
         r.device_call("VerifyStart", &"any").await?;
         say(Finger::Ready);
@@ -469,11 +491,11 @@ async fn fingers(say: &impl Fn(Finger) -> bool) -> zbus::Result<Finger> {
         let _ = r.device_call("VerifyStop", &()).await;
         match end {
             Finger::Ready => continue,
-            Finger::No => wrong += 1,
+            Finger::No => drop(wrong.fetch_add(1, Ordering::Relaxed)),
             Finger::Again => {}
             end => return Ok(end),
         }
-        if wrong >= MOST_FINGERS {
+        if wrong.load(Ordering::Relaxed) >= MOST_FINGERS {
             return Ok(Finger::NeedsPassword);
         }
         if !say(end) {

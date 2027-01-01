@@ -45,6 +45,7 @@ use smithay_client_toolkit::{
 use std::{
     io::Write,
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use wayland_client::{
@@ -75,6 +76,8 @@ use wayland_protocols::wp::{
 const LEFT_BUTTON: u32 = 0x110;
 /// For what moves all the time, such as the waveform.
 const SLOW_FRAME: f64 = 1. / 30.;
+/// A reader that is gone comes back without telling.
+const FINGER_AGAIN: f64 = 1.;
 /// The lock does not wait longer for the wallpaper.
 const WALLPAPER: Duration = Duration::from_millis(400);
 
@@ -144,8 +147,9 @@ struct Locker {
     prompt: Prompt,
     service: &'static str,
     check: Option<Try>,
-    /// The reader could be used later, as another program had it.
+    /// When to look for the reader again: another program has it, or the lid is closed over it.
     finger_later: Option<f64>,
+    fingers: Arc<auth::Past>,
     player: Player,
     /// What is shown at the notch. `None` for the plain lock screen.
     events: Option<Events>,
@@ -225,6 +229,7 @@ pub fn run(options: Options, service: &'static str) -> Result<End> {
         service,
         check: None,
         finger_later: None,
+        fingers: Arc::default(),
         player: Player::none(),
         events: None,
         services: feed::Services::default(),
@@ -381,7 +386,10 @@ impl Locker {
             }
             Event::Finger(f) => {
                 if f == auth::Finger::Busy {
-                    self.finger_later = Some(now + 2.);
+                    self.finger_later = Some(now + FINGER_AGAIN);
+                    if !self.prompt.finger {
+                        return;
+                    }
                 }
                 self.prompt.finger(f, now);
             }
@@ -469,7 +477,9 @@ impl Locker {
 
     fn watch_finger(&mut self) {
         let sender = self.sender.clone();
-        if let Err(e) = auth::watch_finger(move |f| sender.send(Event::Finger(f)).is_ok()) {
+        if let Err(e) = auth::watch_finger(self.fingers.clone(), move |f| {
+            sender.send(Event::Finger(f)).is_ok()
+        }) {
             eprintln!("no fingerprints: {e:#}");
         }
     }
@@ -488,9 +498,6 @@ impl Locker {
     fn stroke(&mut self, stroke: Option<&Stroke>, held: bool) {
         let Some(s) = stroke else { return };
         let now = self.now();
-        if self.finger_later.take_if(|t| *t <= now).is_some() {
-            self.watch_finger();
-        }
         match self.view.power.key(s.key, held, now) {
             Took::Nothing => {}
             Took::Key => return self.redraw(),
@@ -571,6 +578,7 @@ impl Locker {
             .chain(self.view.next_event())
             .chain(self.unlock_at)
             .chain(self.awake_until)
+            .chain(self.finger_later)
             .chain(frames)
             .min_by(f64::total_cmp)
             .map(|t| Duration::from_secs_f64((t - now).max(0.)))
@@ -585,6 +593,9 @@ impl Locker {
         }
         if self.prompt.tick(now) || due {
             self.redraw();
+        }
+        if self.finger_later.take_if(|t| *t <= now).is_some() && !self.prompt.is_open() {
+            self.watch_finger();
         }
         if self.awake_until.take_if(|t| *t <= now).is_some() {
             for awake in self.screens.iter_mut().filter_map(|s| s.awake.take()) {
@@ -822,6 +833,7 @@ impl PointerHandler for Locker {
             match self.view.pointer(&what, e.position, size, now) {
                 Some(Hit::Layout) => self.keyboard.next_layout(),
                 Some(Hit::Media(action)) => self.act(action, now),
+                Some(Hit::Reveal) => self.prompt.reveal(now),
                 Some(Hit::Password) => {
                     self.view.power.disarm();
                     self.view.power.selected = None;
