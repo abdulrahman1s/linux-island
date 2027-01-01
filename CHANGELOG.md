@@ -1,5 +1,11 @@
 # Changelog
 
+# [0.4.0](https://github.com/abdulrahman1s/linux-island/compare/v0.3.0...v0.4.0) (2027-01-01)
+
+### Features
+
+* no notifications while gaming, if you want it that way ([a482901](https://github.com/abdulrahman1s/linux-island/commit/a4829012c73cb3f4d09a0f3247248a69d525801b))
+
 # [0.3.0](https://github.com/abdulrahman1s/linux-island/compare/v0.2.3...v0.3.0) (2027-01-01)
 
 ### Features
