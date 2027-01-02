@@ -1,5 +1,11 @@
 # Changelog
 
+# [0.6.0](https://github.com/abdulrahman1s/linux-island/compare/v0.5.0...v0.6.0) (2027-01-02)
+
+### Features
+
+* AirDrop with Omdrop ([8eccfd2](https://github.com/abdulrahman1s/linux-island/commit/8eccfd2e67e084609c98ef1b2e0a537f2c585dcb))
+
 # [0.5.0](https://github.com/abdulrahman1s/linux-island/compare/v0.4.0...v0.5.0) (2027-01-01)
 
 ### Features
