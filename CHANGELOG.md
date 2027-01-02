@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.1](https://github.com/abdulrahman1s/linux-island/compare/v0.6.0...v0.6.1) (2027-01-02)
+
+### Bug Fixes
+
+* the live waveform moves with speakers that have many channels ([98f313c](https://github.com/abdulrahman1s/linux-island/commit/98f313cbece1cc744715493a8be97989f487afc3))
+
 # [0.6.0](https://github.com/abdulrahman1s/linux-island/compare/v0.5.0...v0.6.0) (2027-01-02)
 
 ### Features
