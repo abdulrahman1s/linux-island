@@ -1089,10 +1089,9 @@ impl Agenda {
         Some(self.clock.0 + wait)
     }
 
-    /// Moves everything to `now`. `false` if it stands still.
-    pub fn advance(&mut self, now: f64) -> bool {
-        // After a pause the first frame must not jump.
-        let dt = (now - self.now).clamp(0., 1. / 30.);
+    /// Moves everything to `now`, by `dt` seconds. `false` if it stands still. The clock alone
+    /// does not tell how long that is: it may have been set to `now` already.
+    pub fn advance(&mut self, now: f64, dt: f64) -> bool {
         self.now = now;
         if self.stage == Stage::Open && self.due.is_some_and(|due| self.time() >= due) {
             self.refresh(true);
@@ -2087,6 +2086,12 @@ mod tests {
     const TODAY: Date = date(2027, 1, 15);
     const WIDE: [Housing; 3] = [Housing::Notch, Housing::Simulated, Housing::Pill];
 
+    impl Agenda {
+        fn step(&mut self, now: f64) -> bool {
+            self.advance(now, (now - self.now).clamp(0., 1. / 30.))
+        }
+    }
+
     fn at(day: Date, hour: i8, minute: i8) -> Timestamp {
         let time = day.at(hour, minute, 0, 0);
         time.to_zoned(TimeZone::UTC).unwrap().timestamp()
@@ -2149,7 +2154,7 @@ mod tests {
     fn settle(a: &mut Agenda) {
         let end = a.now + 4.;
         while a.now < end {
-            a.advance(a.now + 1. / 120.);
+            a.step(a.now + 1. / 120.);
         }
     }
 
@@ -2269,15 +2274,15 @@ mod tests {
         // 10:30 is 90 minutes away.
         let due = a.next_event().unwrap();
         assert!((due - 5400.).abs() < 0.01, "{due}");
-        assert!(a.advance(due));
+        assert!(a.step(due));
         settle(&mut a);
         assert_eq!(keys(&a.boards[0].left[0]), [[e("e1")]]);
         // And the last one, and then the day.
-        a.advance(a.next_event().unwrap());
+        a.step(a.next_event().unwrap());
         settle(&mut a);
         assert_eq!(a.boards[0].left[0].content, Content::Empty);
         assert_eq!(a.boards[0].words.now[0], tr!("calendar-over-today"));
-        a.advance(a.next_event().unwrap());
+        a.step(a.next_event().unwrap());
         assert_eq!(a.selected(), TODAY.tomorrow().unwrap());
         assert_eq!(a.boards[0].words.now[0], tr!("calendar-empty-today"));
     }
@@ -2288,11 +2293,11 @@ mod tests {
         let mut a = agenda(vec![event("x", TODAY, 12), event("y", next, 12)], |o| {
             o.always_month = true;
         });
-        assert!(!a.advance(0.01), "it opens as it is");
+        assert!(!a.step(0.01), "it opens as it is");
         let cell = a.cells().into_iter().find(|c| c.day == next).unwrap();
         assert_eq!(click(&mut a, cell.at.middle(), false), []);
         assert_eq!(a.selected(), next);
-        assert!(a.advance(a.now + 0.01));
+        assert!(a.step(a.now + 0.01));
         assert_eq!(
             keys(&a.boards[0].left[0]),
             [[e("x"), e("y")]],
@@ -2300,7 +2305,7 @@ mod tests {
         );
         a.pointer_left();
         settle(&mut a);
-        assert!(!a.advance(a.now + 0.01));
+        assert!(!a.step(a.now + 0.01));
         assert_eq!(keys(&a.boards[0].left[0]), [[e("y")]]);
         let selected: Vec<_> = a.cells().into_iter().filter(|c| c.selected > 0.5).collect();
         assert_eq!(selected.len(), 1);
@@ -2311,7 +2316,7 @@ mod tests {
         a.closed();
         assert_eq!(a.selected(), TODAY);
         assert_eq!(a.next_event(), None, "nothing to wake up for");
-        assert!(!a.advance(a.now + 0.01));
+        assert!(!a.step(a.now + 0.01));
     }
 
     #[test]
@@ -2323,7 +2328,7 @@ mod tests {
         let pages: Vec<_> = a.pages().collect();
         assert_eq!(pages.len(), 1);
         assert_eq!((pages[0].0, pages[0].1.opacity), (Page::Duo, 1.));
-        assert!(!a.advance(a.now + 0.01));
+        assert!(!a.step(a.now + 0.01));
         assert!(a.next_event().is_some());
         a.turn(Page::Player);
         assert_eq!(a.next_event(), None);
@@ -2523,14 +2528,14 @@ mod tests {
             progress: if running { 1. - left / 1800. } else { 0. },
         };
         a.set_live(Some(live(false, 120.)), false);
-        assert!(!a.advance(0.01), "it is not seen yet");
+        assert!(!a.step(0.01), "it is not seen yet");
         a.beside.row.set(1.);
         a.set_live(Some(live(false, 120.)), false);
-        assert!(!a.advance(0.02));
+        assert!(!a.step(0.02));
         a.set_live(Some(live(true, 1700.)), true);
-        assert!(a.advance(0.03));
+        assert!(a.step(0.03));
         settle(&mut a);
-        assert!(!a.advance(a.now + 0.01));
+        assert!(!a.step(a.now + 0.01));
         let b = &a.beside;
         assert_eq!((b.ring.get(), b.sheet.get(), b.badge.get()), (1., 0., 1.));
     }

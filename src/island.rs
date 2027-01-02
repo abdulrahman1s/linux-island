@@ -2073,7 +2073,7 @@ impl Island {
         if !self.expanded && self.expansion.get() < 0.002 {
             self.agenda.closed();
         }
-        let mut moving = self.agenda.advance(now);
+        let mut moving = self.agenda.advance(now, dt);
         moving |= self.artwork.advance(now) | self.waveform.settling(now);
         for a in [
             &mut self.width,
@@ -2915,6 +2915,42 @@ mod tests {
         i.set_media(song("a", 1));
         run(&mut i, 5.);
         i
+    }
+
+    #[test]
+    fn the_time_to_an_event_comes_beside_the_notch_while_music_plays() {
+        let mut i = playing();
+        i.agenda.set_live(
+            Some(agenda::Live {
+                item: std::sync::Arc::new(agenda::Item {
+                    id: "a".into(),
+                    calendar: "a".into(),
+                    color: [1, 2, 3],
+                    kind: crate::calendar::Kind::Prayer,
+                    title: "Fajr".into(),
+                    start: jiff::Timestamp::UNIX_EPOCH,
+                    end: jiff::Timestamp::UNIX_EPOCH,
+                    all_day: false,
+                    place: String::new(),
+                    meeting: None,
+                }),
+                running: false,
+                left: 360.,
+                progress: 0.6,
+            }),
+            true,
+        );
+        // As for each picture on a display: the clock is set first.
+        let mut motion = Motion::Full;
+        for _ in 0..360 {
+            let now = i.now + 1. / 120.;
+            i.agenda.set_clock(now, jiff::Timestamp::UNIX_EPOCH);
+            motion = i.advance(now);
+        }
+        assert_eq!(i.view(), View::Calendar);
+        assert!(i.agenda.beside.row.get() > 0.99, "it can be seen");
+        assert_ne!(motion, Motion::Full, "it comes to rest");
+        assert!(i.playing_row.get() < 0.01);
     }
 
     #[test]
