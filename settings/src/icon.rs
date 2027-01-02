@@ -12,6 +12,7 @@ macro_rules! icons {
 }
 
 icons!(
+    "airdrop",
     "apps",
     "bell",
     "bolt",

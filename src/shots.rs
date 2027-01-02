@@ -153,6 +153,12 @@ pub fn show(path: PathBuf) {
     });
 }
 
+/// For the clipboard, as `text/uri-list`.
+pub fn addresses(paths: &[PathBuf]) -> String {
+    let line = |p: &PathBuf| format!("file://{}\r\n", encoded(p));
+    paths.iter().map(line).collect()
+}
+
 fn encoded(path: &Path) -> String {
     use std::fmt::Write;
     let mut text = String::new();
@@ -222,6 +228,15 @@ fn discard_into(trash: &Path, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn makes_addresses_for_the_clipboard() {
+        let files = ["/a/Bild 1ä.png".into(), "/a/b%.txt".into()];
+        assert_eq!(
+            addresses(&files),
+            "file:///a/Bild%201%C3%A4.png\r\nfile:///a/b%25.txt\r\n"
+        );
+    }
 
     #[test]
     fn goes_to_the_trash_and_keeps_others() {

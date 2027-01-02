@@ -271,6 +271,23 @@ pub fn all(folder: &Path, font: &str) -> Result<()> {
         run(&mut i, 0.8);
         painter.draw(c, &i);
     })?;
+    let airdrops = crate::airdrop::samples();
+    for (name, height, opens) in [("airdrop", 220, false), ("airdrop-open", 320, true)] {
+        let path = folder.join(format!("{name}.png"));
+        high_picture(&path, airdrops.len() as i32, height, |c, row| {
+            let mut i = Island::new(Options {
+                real_notch: true,
+                ..Options::default()
+            });
+            i.set_download(Some(airdrops[row as usize].clone()), true);
+            run(&mut i, 2.);
+            if opens {
+                i.open();
+                run(&mut i, 1.3);
+            }
+            painter.draw(c, &i);
+        })?;
+    }
     // What records the user.
     picture(&folder.join("live.png"), 5, |c, row| {
         let mut i = Island::new(Options {

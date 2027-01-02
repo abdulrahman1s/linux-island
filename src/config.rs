@@ -457,6 +457,17 @@ settings! {
     enable_copy: bool = true;
     copy_duration: f64 = 1.5, 1 to 3 step 0.5;
 
+    // AirDrop, if Omdrop is installed
+    enable_airdrop: bool = true;
+    /// What is dragged onto the island is first only hinted at, and it opens a little later.
+    airdrop_hint: bool = true;
+    /// The island also grows for what is dragged beside it.
+    airdrop_nearby: bool = false;
+    /// Everyone near can send something all the time, and not only when the user wants it.
+    airdrop_always: bool = false;
+    /// To paste what has come somewhere else.
+    copy_airdrop: bool = true;
+
     // Compositor
     enable_workspace: bool = true;
     enable_keyboard_layout: bool = true;

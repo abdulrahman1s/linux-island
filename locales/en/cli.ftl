@@ -38,6 +38,7 @@ cli-commands =
       focus                                  Do not disturb was switched: look and show it
       brightness|keyboard up|down [PERCENT]
       play-pause | next | previous
+      airdrop                                Receive with AirDrop for ten minutes, or stop it
 cli-needs-value = { $option } needs a value
 cli-no-size = “{ $value }” is not a size such as 165x33
 cli-no-language = “{ $value }” is not translated yet. There are: { $languages }
@@ -52,3 +53,4 @@ lock-no-wayland = This needs a Wayland compositor
 obs-server-off = OBS: turn on its WebSocket server (Tools, WebSocket Server Settings), then the island can show what it records
 obs-no-connection = OBS: no connection to its WebSocket server ({ $problem })
 qbittorrent-needs-key = qBittorrent: its Web UI asks for a password, so the progress comes from the disk. Let this computer in without one, or set qbittorrent_key_file
+airdrop-not-installed = AirDrop needs Omdrop, and it has to be switched on in the settings

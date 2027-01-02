@@ -13,6 +13,15 @@ let
   own = self.packages.${pkgs.stdenv.hostPlatform.system};
   managed = cfg.settings != { };
 
+  # The login screen of GDM is a session of GNOME, which has no layer shell.
+  onDesktops = {
+    ConditionEnvironment = [
+      "WAYLAND_DISPLAY"
+      "!XDG_SESSION_CLASS=greeter"
+    ];
+    ConditionUser = "!gdm-greeter";
+  };
+
   # A program that the island opens must not end together with it or get its limits. So it
   # becomes a unit of its own.
   run = lib.concatStringsSep " " [
@@ -109,6 +118,11 @@ in
       '';
     };
 
+    airDrop.enable = lib.mkEnableOption ''
+      what AirDrop needs. Install Omdrop yourself: `send-to-peer` and `omdrop-discoverable` have to
+      be in the `PATH`, beside the user service `airdrop-receiver`
+    '';
+
     lockScreen = {
       enable = lib.mkEnableOption ''
         the lock screen: the PAM service `linux-island`, and the user service `linux-island-lock`,
@@ -174,7 +188,7 @@ in
         wantedBy = [ "graphical-session.target" ];
         partOf = [ "graphical-session.target" ];
         after = [ "graphical-session.target" ];
-        unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
+        unitConfig = onDesktops;
         # swayidle runs its commands with sh.
         path = [ pkgs.bash ];
         serviceConfig = {
@@ -194,6 +208,14 @@ in
         };
       };
 
+    # Without the island nobody would end it.
+    systemd.user.services.airdrop-receiver = lib.mkIf cfg.airDrop.enable {
+      overrideStrategy = "asDropin";
+      partOf = [ "linux-island.service" ];
+      # Else this would take the place of its PATH, and it needs ip and openssl.
+      enableDefaultPath = false;
+    };
+
     # The settings app knows the service by this name and target.
     systemd.user.services.linux-island = {
       description = "Dynamic Island";
@@ -205,7 +227,7 @@ in
       wants = lib.mkIf (cfg.lockScreen.enable && cfg.lockScreen.automatic) [
         "linux-island-lock-automatic.service"
       ];
-      unitConfig.ConditionEnvironment = "WAYLAND_DISPLAY";
+      unitConfig = onDesktops;
       # Without a usable GPU it would try for ever.
       startLimitIntervalSec = 60;
       startLimitBurst = 5;
@@ -229,8 +251,9 @@ in
         UMask = "0077";
       }
       # These all bring NoNewPrivileges. A locker that the island starts would inherit it, PAM
-      # could not run its setuid helper unix_chkpwd, and nobody could unlock the screen.
-      // lib.optionalAttrs (!cfg.lockScreen.enable) {
+      # could not run its setuid helper unix_chkpwd, and nobody could unlock the screen. AirDrop
+      # turns on the radio with pkexec, which is setuid too.
+      // lib.optionalAttrs (!cfg.lockScreen.enable && !cfg.airDrop.enable) {
         # Nothing with a file system of its own: players leave artwork in /tmp and in the home
         # folder. No MemoryDenyWriteExecute either, as drivers compile shaders.
         NoNewPrivileges = true;

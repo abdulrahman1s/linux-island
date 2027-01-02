@@ -1,10 +1,10 @@
 //! See `crate::card`.
 
 use super::{
-    LABEL, Painter, ROSE, Style, WHITE, fill, gray, layer, mix, opaque, rect, scaled, squircle,
-    stroke, white,
+    BLUE, LABEL, Painter, ROSE, Style, WHITE, faint, fill, gray, layer, mix, opaque, rect, scaled,
+    squircle, stroke, white,
 };
-use crate::card::{Card, Face, LINE, Mark, Places, Row, Sign, Sort};
+use crate::card::{Card, Face, LINE, Mark, Places, Row, Sign, Sort, Stage};
 use crate::i18n;
 use crate::island::{Artwork, Island, Rect};
 use skia_safe::{
@@ -23,13 +23,15 @@ fn clock_color(runs: bool) -> skia_safe::Color {
 }
 
 /// What stands for an app without a picture, in the middle of this point.
-fn mark(canvas: &Canvas, mark: Mark, at: (f64, f64), size: f64, runs: bool) {
+/// `now` moves it.
+fn mark(canvas: &Canvas, mark: Mark, at: (f64, f64), size: f64, runs: bool, now: f64) {
     canvas.save();
     canvas.translate((at.0 as f32, at.1 as f32));
     canvas.scale((size as f32, size as f32));
     let color = clock_color(runs);
     match mark {
         Mark::Download => arrow(canvas),
+        Mark::AirDrop(stage) => airdrop(canvas, stage, now),
         Mark::Record => {
             canvas.draw_circle((0., 0.), 7., &stroke(color, 1.6));
             canvas.draw_circle((0., 0.), 3.8, &fill(color));
@@ -62,10 +64,19 @@ impl Painter {
                 11.
             };
             self.card_picture(canvas, picture, r, radius);
-        } else if matches!(card.sort, Sort::App(_)) {
+        } else if matches!(card.sort, Sort::App(_) | Sort::AirDrop) {
             let r = place(p.picture);
             canvas.draw_path(&squircle(r, 11.), &fill(gray(0.13)));
-            mark(canvas, card.mark, r.middle(), 1.5, true);
+            mark(canvas, card.mark, r.middle(), 1.5, true, island.now);
+        }
+        if card.sort == Sort::AirDrop && card.picture.is_some() {
+            // The picture does not say how far it is, so the symbol is at its corner.
+            let r = place(p.picture);
+            let (x, y) = (if rtl { r.x + 3. } else { r.right() - 3. }, r.y + r.h - 3.);
+            let at = (x as f32, y as f32);
+            canvas.draw_circle(at, 11.5, &fill(skia_safe::Color::BLACK));
+            canvas.draw_circle(at, 9.5, &fill(gray(0.16)));
+            mark(canvas, card.mark, (x, y), 0.95, true, island.now);
         }
         if let Some(clock) = card.clock {
             let all = Rect::new(p.title.x, p.picture.y, p.title.w, p.picture.h);
@@ -210,7 +221,12 @@ impl Painter {
         if rtl {
             canvas.scale((-1., 1.));
         }
-        super::level(canvas, p.bar, part, white(0.15), &fill(white(0.55)), true);
+        let color = if card.sort == Sort::AirDrop {
+            opaque(BLUE)
+        } else {
+            white(0.55)
+        };
+        super::level(canvas, p.bar, part, white(0.15), &fill(color), true);
         canvas.restore();
         let style = Style {
             size: 11.,
@@ -311,10 +327,12 @@ impl Painter {
                 let x = -edge + side * o.or(17.5, 15.5);
                 let r = Rect::new(x - size / 2., middle - size / 2., size, size);
                 match &card.picture {
-                    Some(picture) => self.card_picture(canvas, picture, r, o.or(5., 4.)),
-                    None => {
+                    Some(picture) if card.sort != Sort::AirDrop => {
+                        self.card_picture(canvas, picture, r, o.or(5., 4.));
+                    }
+                    _ => {
                         let runs = card.clock.is_none_or(|c| c.runs);
-                        mark(canvas, card.mark, (x, middle), 1., runs);
+                        mark(canvas, card.mark, (x, middle), 1., runs, island.now);
                     }
                 }
             });
@@ -343,6 +361,11 @@ impl Painter {
                 let x = edge - side * o.or(17.5, 15.5);
                 let (thick, radius) = (o.or(2.5, 2.), o.or(5.75, 5.));
                 let center = (x as f32, middle as f32);
+                if let Mark::AirDrop(stage) = card.mark
+                    && card.progress.is_none()
+                {
+                    return waits(canvas, stage, center, radius as f32, island.now);
+                }
                 canvas.draw_circle(center, radius as f32, &stroke(white(0.22), thick as f32));
                 let round = SkRect::from_xywh(
                     (x - radius) as f32,
@@ -371,16 +394,109 @@ impl Painter {
     }
 }
 
+/// From 0 to 1, again and again, `often` in a second.
+fn phase(now: f64, often: f64) -> f64 {
+    (now * often).fract()
+}
+
+/// The symbol of AirDrop: waves from the middle. They spread while it looks for others, and an
+/// arrow goes up or down while something does.
+fn airdrop(canvas: &Canvas, stage: Stage, now: f64) {
+    let ring = |radius: f64, alpha: f64, from: f32, angle: f32| {
+        let r = radius as f32;
+        let mut line = stroke(faint(BLUE, alpha), 1.5);
+        line.set_stroke_cap(PaintCap::Round);
+        let round = SkRect::from_xywh(-r, -r, 2. * r, 2. * r);
+        canvas.draw_arc(round, from, angle, false, &line);
+    };
+    match stage {
+        Stage::Drop => {
+            canvas.draw_circle((0., 0.), 1.9, &fill(opaque(BLUE)));
+            for (radius, after) in [(4.7, 0.), (7.7, 0.18)] {
+                let wave = ((phase(now, 0.8) - after) * std::f64::consts::TAU).sin();
+                ring(radius, 0.75 + 0.25 * wave, 135., 270.);
+            }
+        }
+        Stage::Search => {
+            canvas.draw_circle((0., 0.), 1.9, &fill(opaque(BLUE)));
+            for i in 0..3 {
+                let p = phase(now + f64::from(i) / 1.8, 0.6);
+                ring(mix(2.2, 8.4, p), (1. - p) * (p * 6.).min(1.), 0., 360.);
+            }
+        }
+        Stage::Up | Stage::Down => {
+            canvas.draw_circle((0., 0.), 7.8, &stroke(faint(BLUE, 0.45), 1.3));
+            canvas.save();
+            let inside = Rect::new(-7., -7., 14., 14.);
+            canvas.clip_path(&squircle(inside, 7.), None, true);
+            if stage == Stage::Up {
+                canvas.scale((1., -1.));
+            }
+            for i in 0..2 {
+                let p = phase(now + f64::from(i) / 1.8, 0.9);
+                let mut line = stroke(faint(BLUE, (p * std::f64::consts::PI).sin()), 1.7);
+                line.set_stroke_cap(PaintCap::Round)
+                    .set_stroke_join(PaintJoin::Round);
+                let y = mix(-6.5, 6.5, p) as f32;
+                let mut b = PathBuilder::new();
+                b.move_to((-2.8, y - 0.6))
+                    .line_to((0., y + 2.2))
+                    .line_to((2.8, y - 0.6));
+                canvas.draw_path(&b.detach(), &line);
+                canvas.draw_line((0., y - 3.4), (0., y + 2.), &line);
+            }
+            canvas.restore();
+        }
+        Stage::Rest | Stage::Done | Stage::Failed => {
+            canvas.draw_circle((0., 0.), 1.9, &fill(opaque(BLUE)));
+            // Open at the bottom.
+            for radius in [4.7, 7.7] {
+                ring(radius, 1., 135., 270.);
+            }
+        }
+    }
+}
+
+/// Where a ring would say how much is done.
+fn waits(canvas: &Canvas, stage: Stage, (x, y): (f32, f32), radius: f32, now: f64) {
+    canvas.save();
+    canvas.translate((x, y));
+    match stage {
+        Stage::Done => super::small::check(canvas, 1.),
+        Stage::Failed => {
+            let mut line = stroke(opaque(ROSE), 2.2);
+            line.set_stroke_cap(PaintCap::Round);
+            canvas.draw_line((0., -5.), (0., 1.), &line);
+            canvas.draw_circle((0., 5.), 1.3, &fill(opaque(ROSE)));
+        }
+        Stage::Rest | Stage::Drop => {}
+        Stage::Search | Stage::Up | Stage::Down => {
+            canvas.draw_circle((0., 0.), radius, &stroke(white(0.16), 2.));
+            let mut line = stroke(white(0.85), 2.);
+            line.set_stroke_cap(PaintCap::Round);
+            let round = SkRect::from_xywh(-radius, -radius, 2. * radius, 2. * radius);
+            let from = phase(now, 1.1) * 360.;
+            canvas.draw_arc(round, from as f32, 80., false, &line);
+        }
+    }
+    canvas.restore();
+}
+
 /// Down into a tray.
 fn arrow(canvas: &Canvas) {
-    let mut line = stroke(WHITE, 1.7);
+    arrow_at(canvas, WHITE, 0.);
+}
+
+/// So much lower.
+fn arrow_at(canvas: &Canvas, color: skia_safe::Color, low: f32) {
+    let mut line = stroke(color, 1.7);
     line.set_stroke_cap(PaintCap::Round)
         .set_stroke_join(PaintJoin::Round);
-    canvas.draw_line((0., -6.), (0., 2.), &line);
+    canvas.draw_line((0., low - 6.), (0., low + 2.), &line);
     let mut b = PathBuilder::new();
-    b.move_to((-3.5, -1.3))
-        .line_to((0., 2.2))
-        .line_to((3.5, -1.3));
+    b.move_to((-3.5, low - 1.3))
+        .line_to((0., low + 2.2))
+        .line_to((3.5, low - 1.3));
     canvas.draw_path(&b.detach(), &line);
     canvas.draw_line((-5.5, 6.), (5.5, 6.), &line);
 }

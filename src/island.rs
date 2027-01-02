@@ -109,6 +109,14 @@ const DRAG_FROM: f64 = 2.;
 const FLICK: f64 = 0.2;
 /// The pointer may be this far outside of the expanded island.
 const MARGIN: f64 = 32.;
+/// So far beside and below the island something dragged is near.
+const NEARBY: (f64, f64) = (60., 48.);
+/// For so long the area around makes room for the pointer, at first and at most.
+const ASIDE: (f64, f64) = (3., 12.);
+/// The edge of that area stays, so wide, to notice that the pointer leaves it.
+const EDGE: f64 = 10.;
+/// After that the area is there again.
+const LEFT: f64 = 0.15;
 /// Between the island and the symbols of what records, and from one of them to the next.
 const LIVE_GAP: f64 = 5.;
 pub const LIVE_ROOM: f64 = 15.;
@@ -519,6 +527,27 @@ struct Drag {
     moved: bool,
 }
 
+/// The area around the island.
+#[derive(Default)]
+struct Around {
+    wanted: bool,
+    /// It is away until then.
+    back_at: Option<f64>,
+    /// Its edge is still there. Not if the pointer rests on it, which would not get to what is below.
+    edge: bool,
+    /// When it came back, and for how long it was away.
+    back: f64,
+    wait: f64,
+}
+
+fn edges(r: Rect) -> [Rect; 3] {
+    [
+        Rect::new(r.x, r.y, EDGE, r.h),
+        Rect::new(r.right() - EDGE, r.y, EDGE, r.h),
+        Rect::new(r.x, r.y + r.h - EDGE, r.w, EDGE),
+    ]
+}
+
 /// The surface has room for the largest view, its bounce and its shadow.
 pub const SURFACE: (u32, u32) = (720, 320);
 
@@ -597,6 +626,11 @@ pub struct Island {
     /// What just left does not come back before this.
     closing: Option<(HudKind, f64)>,
     pointer: Option<(f64, f64)>,
+    /// Something is dragged to the island.
+    near: bool,
+    /// What opens if that stays, and when.
+    hold_next: Option<(f64, Card)>,
+    around: Around,
     /// When to open, as the pointer rests on it.
     hover_at: Option<f64>,
     hidden: Hidden,
@@ -757,6 +791,9 @@ impl Island {
             rests: false,
             closing: None,
             pointer: None,
+            near: false,
+            hold_next: None,
+            around: Around::default(),
             hover_at: None,
             hidden: Hidden::default(),
             present,
@@ -1324,7 +1361,15 @@ impl Island {
             && self.card.as_ref().map(|c| c.id) == self.download.as_ref().map(|c| c.id);
         if shown {
             match &card {
-                Some(_) => self.card.clone_from(&card),
+                Some(new) => {
+                    let (w, _) = self.expanded_size();
+                    let high = |c: &Card| c.places(&self.options, w).height;
+                    let grows = self.card.as_ref().is_some_and(|c| high(c) != high(new));
+                    self.card.clone_from(&card);
+                    if grows && self.expanded {
+                        self.go(motion::TURN);
+                    }
+                }
                 None if self.expanded => self.close(),
                 None => {}
             }
@@ -1354,6 +1399,107 @@ impl Island {
             press.set(1.);
         }
         self.expand(None);
+    }
+
+    /// Something is held over the island. This has to be what `set_download` has got.
+    /// It opens after `delay` if that stays there.
+    pub fn hold(&mut self, card: Card, delay: f64) {
+        self.near = true;
+        self.around.back_at = None;
+        if delay > 0. {
+            self.hold_next = Some((self.now + delay, card));
+        } else {
+            self.open_held(card);
+        }
+    }
+
+    /// Something is held beside the island.
+    pub fn come_near(&mut self) {
+        self.near = true;
+        self.around.back_at = None;
+        self.hold_next = None;
+    }
+
+    /// It was taken away, or dropped.
+    pub fn let_go(&mut self) {
+        self.near = false;
+        self.hold_next = None;
+    }
+
+    /// Whether to notice what is dragged beside the island.
+    pub const fn look_around(&mut self, wanted: bool) {
+        self.around.wanted = wanted;
+    }
+
+    /// Where something dragged is near. The compositor says nothing of it before it is on the
+    /// surface, so this takes input too.
+    pub fn around(&self) -> Option<Rect> {
+        self.area().filter(|_| self.around.back_at.is_none())
+    }
+
+    fn area(&self) -> Option<Rect> {
+        if !self.around.wanted || self.expanded || !self.present {
+            return None;
+        }
+        let r = self.input();
+        let (x, y) = NEARBY;
+        Some(Rect::new(r.x - x, 0., r.w + 2. * x, r.h + y))
+    }
+
+    /// The left, right and lower edge of the area while it makes room.
+    pub fn edges(&self) -> Option<[Rect; 3]> {
+        let away = self.around.back_at.is_some() && self.around.edge;
+        self.area().filter(|_| away).map(edges)
+    }
+
+    /// Whether this is the island, and not only near it.
+    pub fn is_on(&self, at: (f64, f64)) -> bool {
+        // The region has whole pixels.
+        let on = |r: Rect| Rect::new(r.x - 1., r.y, r.w + 2., r.h + 1.).contains(at);
+        on(self.input()) || self.live_input().is_some_and(on)
+    }
+
+    /// The pointer is there without anything. What is below gets it, as the area goes away for a
+    /// moment. If the pointer stays, that moment is longer each time. Returns whether it was so.
+    pub fn steps_aside(&mut self, at: (f64, f64)) -> bool {
+        let pressed = self.down || self.live_pressed;
+        if !self.around.wanted || self.expanded || pressed || self.is_on(at) {
+            return false;
+        }
+        if self.pointer.is_some() {
+            self.pointer_left();
+        }
+        // A button that went down just before it was away still brings the pointer here.
+        let Some(area) = self.around() else {
+            let leaves = self
+                .edges()
+                .is_some_and(|e| e.iter().any(|r| r.contains(at)));
+            let a = &mut self.around;
+            if leaves {
+                a.edge = false;
+                a.wait = 0.;
+                a.back_at = a.back_at.map(|t| t.min(self.now + LEFT));
+            }
+            return true;
+        };
+        let a = &mut self.around;
+        a.edge = !edges(area).iter().any(|r| r.contains(at));
+        a.wait = if self.now - a.back < 0.5 {
+            (2. * a.wait).clamp(ASIDE.0, ASIDE.1)
+        } else {
+            ASIDE.0
+        };
+        a.back_at = Some(self.now + a.wait);
+        true
+    }
+
+    fn open_held(&mut self, card: Card) {
+        if self.hidden.island && !self.options.real_notch || self.shown_card() == Some(card.id) {
+            return;
+        }
+        self.close();
+        self.open_card(card);
+        self.card_until = None;
     }
 
     /// The button did it: a sign for that, and then the card goes.
@@ -2005,13 +2151,24 @@ impl Island {
         let turning = self.hud.pods.is_some() && self.hud_row.get() > 0.;
         if moving {
             Motion::Full
-        } else if turning {
+        } else if turning || self.mark_moves() {
             Motion::Runs
         } else if self.shows_playing() {
             Motion::Slow
         } else {
             Motion::Still
         }
+    }
+
+    /// The symbol of a card that is seen moves by itself.
+    fn mark_moves(&self) -> bool {
+        let card = if self.expanded {
+            self.card.as_ref().filter(|_| self.card_open)
+        } else {
+            let beside = self.beside == Beside::Download;
+            self.download.as_ref().filter(|_| beside)
+        };
+        card.is_some_and(|c| c.mark.moves())
     }
 
     /// Whether something that the music moves is seen: the waveform or the progress.
@@ -2042,6 +2199,8 @@ impl Island {
             self.privacy_changes(),
             self.peek_until.filter(|t| t.is_finite()),
             self.hover_at,
+            self.around.back_at,
+            self.hold_next.as_ref().map(|(at, _)| *at),
             waits.then_some(self.free_at).filter(|t| *t > self.now),
             self.paused_until,
             self.unskip_at,
@@ -2088,6 +2247,12 @@ impl Island {
         }
         if due(&mut self.hover_at) {
             self.open();
+        }
+        if due(&mut self.around.back_at) {
+            self.around.back = now;
+        }
+        if let Some((_, card)) = self.hold_next.take_if(|(at, _)| *at <= now) {
+            self.open_held(card);
         }
         if due(&mut self.card_until) {
             self.close();
@@ -2206,7 +2371,7 @@ impl Island {
     fn aim(&mut self) {
         let is = |b: bool| f64::from(u8::from(b));
         let peeking = matches!(self.view(), View::Peek | View::CalendarPeek);
-        let raised = !self.expanded && (self.pointer.is_some() || peeking);
+        let raised = !self.expanded && (self.pointer.is_some() || self.near || peeking);
         self.raised.to(
             is(raised),
             if self.now < self.free_at && !self.expanded {
@@ -2967,6 +3132,72 @@ mod tests {
         assert!((i.size().0 - 165. - 168.).abs() < 1.);
         run(&mut i, 3.);
         assert_eq!(i.view(), View::Hud(HudKind::Charging), "it stays for 5 s");
+    }
+
+    fn dropped() -> Card {
+        crate::airdrop::samples().remove(0)
+    }
+
+    #[test]
+    fn a_hint_comes_before_the_card() {
+        let mut i = Island::new(Options::default());
+        i.set_download(Some(dropped()), true);
+        i.hold(dropped(), 0.45);
+        run(&mut i, 0.3);
+        assert!(!i.is_open() && i.raised.get() > 0.5);
+        run(&mut i, 0.3);
+        assert!(i.is_open());
+        i.let_go();
+        i.close();
+        run(&mut i, 1.);
+        // It only comes past.
+        i.hold(dropped(), 0.45);
+        run(&mut i, 0.3);
+        i.let_go();
+        run(&mut i, 1.);
+        assert!(!i.is_open() && i.raised.get() < 0.01);
+        i.hold(dropped(), 0.);
+        assert!(i.is_open());
+    }
+
+    #[test]
+    fn the_area_around_makes_room_for_the_pointer() {
+        let mut i = Island::new(Options::default());
+        run(&mut i, 1.);
+        let beside = (i.input().right() + 20., 10.);
+        assert!(i.around().is_none() && !i.steps_aside(beside));
+        i.look_around(true);
+        assert!(i.around().unwrap().contains(beside) && !i.is_on(beside));
+        assert!(!i.steps_aside((0., 10.)), "on the island");
+        assert!(i.steps_aside(beside));
+        assert!(i.around().is_none() && i.next_event().is_some());
+        assert!(i.steps_aside(beside), "it is not on the island");
+        run(&mut i, 3.1);
+        assert!(i.around().is_some());
+        // It is still there.
+        assert!(i.steps_aside(beside));
+        run(&mut i, 5.);
+        assert!(i.around().is_none());
+        run(&mut i, 2.);
+        assert!(i.steps_aside(beside));
+        run(&mut i, 3.1);
+        assert!(i.around().is_some(), "it was away for long");
+        assert!(i.steps_aside(beside));
+        // It comes back when the pointer leaves it, and lets a click on its edge through.
+        let area = i.area().unwrap();
+        let edge = (area.x + 5., 10.);
+        assert!(i.edges().unwrap()[0].contains(edge) && i.steps_aside(edge));
+        assert!(i.edges().is_none() && i.around().is_none());
+        run(&mut i, 0.3);
+        assert!(i.around().is_some());
+        assert!(i.steps_aside(edge) && i.edges().is_none());
+        run(&mut i, 1.);
+        assert!(i.around().is_none(), "the pointer rests there");
+        // Something is dragged here.
+        i.come_near();
+        assert!(i.around().is_some());
+        i.hold(dropped(), 0.);
+        assert!(i.around().is_none());
     }
 
     #[test]

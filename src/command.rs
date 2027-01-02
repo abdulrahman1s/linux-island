@@ -23,6 +23,8 @@ pub enum Command {
     Key(Key),
     /// It was switched just now.
     Focus,
+    /// Begins to receive, or ends it.
+    AirDrop,
 }
 
 impl std::str::FromStr for Command {
@@ -36,6 +38,7 @@ impl std::str::FromStr for Command {
             ["toggle"] => Self::Toggle,
             ["focus"] => Self::Focus,
             ["peek"] => Self::Peek,
+            ["airdrop"] => Self::AirDrop,
             ["play-pause"] => Self::Player(Control::PlayPause),
             ["next"] => Self::Player(Control::Next),
             ["previous"] => Self::Player(Control::Previous),

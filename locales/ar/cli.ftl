@@ -38,6 +38,7 @@ cli-commands =
       focus                                  تغيّر وضع عدم الإزعاج: افحصه واعرضه
       brightness|keyboard up|down [PERCENT]
       play-pause | next | previous
+      airdrop                                الاستقبال عبر AirDrop لعشر دقائق، أو إيقافه
 cli-needs-value = يحتاج { $option } إلى قيمة
 cli-no-size = «{ $value }» ليس حجمًا مثل 165x33
 cli-no-language = لا توجد ترجمة للغة «{ $value }» بعد. المتاح: { $languages }
@@ -52,3 +53,4 @@ lock-no-wayland = يحتاج هذا الأمر إلى مدير نوافذ Waylan
 obs-server-off = OBS: شغّل خادم WebSocket فيه (الأدوات، إعدادات خادم WebSocket) لتعرض الجزيرة ما يسجله
 obs-no-connection = OBS: تعذر الاتصال بخادم WebSocket ({ $problem })
 qbittorrent-needs-key = qBittorrent: واجهة الويب تطلب كلمة مرور، لذا يُحسب التقدم من القرص. اسمح لهذا الحاسوب بالدخول دونها، أو اضبط qbittorrent_key_file
+airdrop-not-installed = يحتاج AirDrop إلى Omdrop، وأن يكون مفعّلًا في الإعدادات

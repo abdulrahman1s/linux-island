@@ -8,6 +8,7 @@
   fontconfig,
   freetype,
   glib,
+  libarchive,
   libglvnd,
   libxkbcommon,
   linux-pam,
@@ -58,10 +59,14 @@ callPackage ./libraries.nix { } {
       exec ${dbus}/bin/dbus-run-session "$@"
     '')
     dbus
+    libarchive
     pipewire
     wireplumber
   ];
-  preCheck = "export TZDIR=${tzdata}/share/zoneinfo";
+  # What is dropped is kept in the cache of the user for a while.
+  preCheck = ''
+    export TZDIR=${tzdata}/share/zoneinfo HOME=$TMPDIR
+  '';
 
   # It downloads artwork and the weather with curl, copies with wl-copy, and opens things
   # with the xdg-open of the system if there is one.
@@ -71,6 +76,7 @@ callPackage ./libraries.nix { } {
       --suffix PATH : ${
         lib.makeBinPath [
           glib # gio, for the trash
+          libarchive # bsdtar, for folders that are sent with AirDrop
           wl-clipboard
           xdg-utils
         ]

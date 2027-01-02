@@ -143,8 +143,13 @@ impl Row {
     }
 
     pub fn info(self, key: &str) -> Self {
-        self.line
-            .insert_child_after(&info(key), self.line.first_child().as_ref());
+        // There can be an icon before the title.
+        let mut title = self.line.first_child();
+        while let Some(other) = title.as_ref().filter(|w| !w.has_css_class("title")) {
+            title = other.next_sibling();
+        }
+        let after = title.or_else(|| self.line.first_child());
+        self.line.insert_child_after(&info(key), after.as_ref());
         self
     }
 
@@ -242,6 +247,24 @@ impl Section {
         line.append(&space);
         line.append(control);
         self.add(&line, line.clone(), on)
+    }
+
+    /// Something that is so, and cannot be changed here.
+    pub fn fact(&self, title: &str, state: &str) -> Row {
+        self.simple(title, &label(state, "secondary"), self.on)
+    }
+
+    pub fn paragraph(&self, text: &str) -> Row {
+        let line = row_box(0);
+        line.add_css_class("row");
+        let text = label(text, "secondary");
+        // To copy a command out of it.
+        text.set_selectable(true);
+        text.set_can_focus(false);
+        text.set_margin_top(6);
+        text.set_margin_bottom(6);
+        line.append(&text);
+        self.add(&line, line.clone(), self.on)
     }
 
     fn toggle(&self, name: &'static str) -> gtk::Switch {

@@ -12,6 +12,8 @@ pub enum Sort {
     /// Of this one of `config::APPS`.
     App(&'static str),
     Note,
+    /// With a button for each device near, one below the other.
+    AirDrop,
     /// A list, without anything else.
     Privacy,
 }
@@ -30,6 +32,20 @@ pub enum Face {
     Text(String),
 }
 
+/// How far AirDrop is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Something is held over the island.
+    Drop,
+    Search,
+    Up,
+    Down,
+    /// It waits for others.
+    Rest,
+    Done,
+    Failed,
+}
+
 /// Stands where there is no picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mark {
@@ -37,6 +53,17 @@ pub enum Mark {
     Download,
     Record,
     Stream,
+    AirDrop(Stage),
+}
+
+impl Mark {
+    /// It moves all the time.
+    pub const fn moves(self) -> bool {
+        matches!(
+            self,
+            Self::AirDrop(Stage::Drop | Stage::Search | Stage::Up | Stage::Down)
+        )
+    }
 }
 
 /// Counts by itself.
@@ -133,7 +160,7 @@ pub struct Card {
     pub rows: Vec<Row>,
 }
 
-/// More buttons than this do not fit.
+/// More buttons than this do not fit beside each other.
 pub const BUTTONS: usize = 4;
 pub const ROWS: usize = 5;
 /// Of a card: its buttons or its rows.
@@ -145,6 +172,8 @@ const SMALL_PICTURE: f64 = 44.;
 const ROW: f64 = 30.;
 const LIST_ROW: f64 = 37.;
 const GAP: f64 = 8.;
+/// Between buttons that are one below the other.
+const CLOSE_GAP: f64 = 5.;
 
 /// Where its parts are, for a text that goes from left to right.
 #[derive(Clone, Debug)]
@@ -219,7 +248,8 @@ impl Card {
             y += ph + 10.;
         } else {
             let mut x = left;
-            let pictured = self.picture.is_some() || matches!(self.sort, Sort::App(_));
+            let pictured =
+                self.picture.is_some() || matches!(self.sort, Sort::App(_) | Sort::AirDrop);
             if pictured {
                 p.picture = Rect::new(left, y, SMALL_PICTURE, SMALL_PICTURE);
                 x += SMALL_PICTURE + 12.;
@@ -244,7 +274,13 @@ impl Card {
             p.bar = Rect::new(left, y, wide, 6.);
             y += 6. + 4. + 14. + 8.;
         }
-        if !self.buttons.is_empty() {
+        if self.sort == Sort::AirDrop && !self.buttons.is_empty() {
+            let step = ROW + CLOSE_GAP;
+            p.buttons = (0..self.buttons.len())
+                .map(|i| Rect::new(left, y + i as f64 * step, wide, ROW))
+                .collect();
+            y += self.buttons.len() as f64 * step;
+        } else if !self.buttons.is_empty() {
             let n = self.buttons.len() as f64;
             let each = (wide - GAP * (n - 1.)) / n;
             p.buttons = (0..self.buttons.len())
@@ -297,6 +333,21 @@ mod tests {
             assert!(bottom(p.buttons[3]) < p.height);
             assert!(p.buttons[3].right() <= 345. / 2. - SIDE + 0.01);
         }
+    }
+
+    #[test]
+    fn all_devices_fit() {
+        let card = Card {
+            over: "AirDrop".into(),
+            title: "a.png".into(),
+            lines: 1,
+            buttons: vec![Face::Text("Mona".into()); TARGETS],
+            ..Card::empty(Sort::AirDrop, 1)
+        };
+        let p = card.places(&Options::default(), 400.);
+        assert!(p.height < f64::from(crate::island::SURFACE.1));
+        assert!(p.buttons[0].y >= p.picture.y + p.picture.h);
+        assert!(p.buttons.windows(2).all(|b| b[0].y + b[0].h < b[1].y));
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod intro;
 mod pages;
 mod preview;
 mod rows;
+mod setup;
 mod store;
 mod window;
 

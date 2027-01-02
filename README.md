@@ -24,6 +24,7 @@ With a notch or without one. In English and Arabic.
 | **Downloads** | Live progress from browsers, Steam and qBittorrent, then *Open* and *Show in folder* |
 | **OBS Studio** | Time of a recording or a stream, with *Pause*, *Stop* and *Save replay* |
 | **Screenshots** | Look at a new one, edit, copy or delete it |
+| **AirDrop** | Drag files, pictures, links or text onto the island and choose a device. See it go, and see what others send you. [Needs Omdrop](#airdrop) |
 | **Calendar and weather** | The next event with a button to join the meeting, a week or month view |
 | **Prayer times** | Calculated on your computer, for the place you choose |
 | **Privacy** | A sign while the microphone, the camera or a screen recording is on. Click it to see which apps use them, since when and for how long |
@@ -65,6 +66,7 @@ It then starts with each graphical session that has `graphical-session.target`, 
 | `settings` | The content of `config.toml`, see [Settings](#settings) |
 | `arguments` | Such as `[ "--language" "ar" ]` |
 | `settingsPackage` | `null` leaves the settings app and GTK out |
+| `airDrop.enable` | See [AirDrop](#airdrop). Off by default |
 | `lockScreen.enable` | See [Lock screen](#lock-screen). Off by default |
 
 To only look at it, with songs that do not exist: `nix run github:abdulrahman1s/linux-island -- --demo`
@@ -93,6 +95,7 @@ The settings app has a switch to start the island with the session.
 | Click, or swipe down | Open it |
 | Swipe to the side | Next or previous song |
 | Right click | Settings |
+| Drag something onto it | Send it with [AirDrop](#airdrop) |
 | Hover | Opens it too, if you switch that on in the settings |
 
 ### Keys
@@ -134,6 +137,24 @@ Steam and browsers need no setup: Brave, Chrome, Chromium, Edge, Vivaldi, Opera,
 - **OBS Studio** needs its WebSocket server: *Tools → WebSocket Server Settings → Enable*. Leave the password on, the
   island finds it by itself.
 - **Calendars** come from Evolution Data Server, where GNOME Calendar and Evolution keep them.
+
+### AirDrop
+
+The island sends and receives with [Omdrop](https://github.com/netmojo-systems/omdrop-awdl), which you install yourself. The page
+*AirDrop* of the settings says what is missing. It is
+experimental, and few Wi-Fi cards can do it: those of Macs with Apple chips, and some others. Without it nothing can be dropped.
+
+- **Send:** drag something onto the island, drop it and click a device. iPhones have to be on *Everyone for 10 Minutes*, and many
+  are shown without a name. A folder is sent as a zip file, and the limit is 2 GB.
+- **Dragging:** the island first shows the AirDrop symbol, and opens if you stay on it (`airdrop_hint`). It can also show it for files that come near
+  it (`airdrop_nearby`, off at first).
+- **Receive:** `linux-island msg airdrop` lets everyone near send you files for ten minutes, **without asking you again**. They come to
+  your downloads, and to the clipboard unless `copy_airdrop` is off. The same command, or *Stop*, ends it. While you send, others
+  can see your computer too, but not send to it.
+- **Always:** with `airdrop_always` (off at first) everyone near can send you files all the time. The island only says so when you run
+  that command. It starts again after sleep, which takes up to two minutes.
+
+On NixOS also set `services.linux-island.airDrop.enable`.
 
 ### The file
 

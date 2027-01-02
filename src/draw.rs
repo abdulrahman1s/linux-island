@@ -62,6 +62,8 @@ const CHARGING: [u8; 3] = [141, 235, 146];
 const LOW_LIGHT: [u8; 3] = [250, 99, 117];
 const EMERALD: [u8; 3] = [16, 185, 129];
 const CORAL: [u8; 3] = [242, 140, 97];
+/// Of AirDrop.
+const BLUE: [u8; 3] = [64, 156, 255];
 const ACCENT: [u8; 3] = [45, 212, 191];
 
 /// Phosphor's symbols leave some room in their square, unlike the sizes of the notes.

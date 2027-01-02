@@ -5,6 +5,7 @@ use crate::{
     config::{Notifications, Setting, ShowOn, Stored, WeatherProvider},
     preview::*,
     rows::{Page, Row, Section, column, label, row_box, tile},
+    setup,
     store::Store,
     tr,
 };
@@ -41,6 +42,7 @@ pub const PAGES: &[(Option<&str>, &[Entry])] = &[
             entry("now-playing", "note", "rose", now_playing),
             entry("calendar", "day", "paper", calendar),
             entry("prayer", "mosque", "emerald", prayer),
+            entry("airdrop", "airdrop", "indigo", airdrop),
             entry("lock-screen", "lock", "ink", lock_screen),
         ],
     ),
@@ -474,6 +476,60 @@ fn copies(store: &Rc<Store>) -> gtk::Box {
     page.column
 }
 
+fn airdrop(store: &Rc<Store>) -> gtk::Box {
+    let page = Page::new(store, |c| c.enable_airdrop);
+    let card = page.first();
+    card.main_switch("airdrop", "enable_airdrop")
+        .info("info-airdrop");
+    card.switch("airdrop_hint").info("info-airdrop-hint");
+    card.switch("airdrop_nearby").info("info-airdrop-nearby");
+    card.switch("airdrop_always").info("info-airdrop-always");
+    card.switch("copy_airdrop").info("info-copy-airdrop");
+
+    let card = page.section("section-airdrop-needs");
+    for (key, there) in [
+        ("airdrop-needs-omdrop", setup::has_omdrop()),
+        ("airdrop-needs-interface", setup::has_interface()),
+        ("airdrop-needs-receiver", setup::has_receiver()),
+    ] {
+        let state = if there {
+            "state-found"
+        } else {
+            "state-missing"
+        };
+        card.fact(&tr!(key), &tr!(state));
+    }
+
+    let card = page.section("section-airdrop-setup");
+    for key in [
+        "airdrop-setup-card",
+        "airdrop-setup-omdrop",
+        "airdrop-setup-nixos",
+        "airdrop-setup-firewall",
+        "airdrop-setup-phone",
+        "airdrop-setup-receive",
+    ] {
+        card.paragraph(&tr!(key));
+    }
+    let links = column(6);
+    links.add_css_class("links");
+    let button = gtk::Button::with_label(&tr!("airdrop-website"));
+    button.connect_clicked(|button| open(button, setup::WEBSITE));
+    links.append(&button);
+    page.column.append(&links);
+    page.column
+}
+
+/// With the program of the user for it.
+fn open(button: &gtk::Button, uri: &str) {
+    let window = button.root().and_downcast::<gtk::Window>();
+    gtk::UriLauncher::new(uri).launch(window.as_ref(), gio::Cancellable::NONE, |result| {
+        if let Err(error) = result {
+            eprintln!("{error}");
+        }
+    });
+}
+
 fn privacy(store: &Rc<Store>) -> gtk::Box {
     let page = Page::new(store, |_| true);
     let card = page.first();
@@ -574,17 +630,7 @@ fn about(store: &Rc<Store>) -> gtk::Box {
 
     let links = column(6);
     links.add_css_class("links");
-    let open = |uri: String| {
-        move |button: &gtk::Button| {
-            let window = button.root().and_downcast::<gtk::Window>();
-            let done = |result| {
-                if let Err(error) = result {
-                    eprintln!("{error}");
-                }
-            };
-            gtk::UriLauncher::new(&uri).launch(window.as_ref(), gio::Cancellable::NONE, done);
-        }
-    };
+    let open = |uri: String| move |button: &gtk::Button| open(button, &uri);
     let button = |key: &str| {
         let button = gtk::Button::with_label(&tr!(key));
         links.append(&button);

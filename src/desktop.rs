@@ -1,6 +1,7 @@
 //! The island on each display: surfaces, pointer, frames and commands.
 
 use crate::agenda::{self, Sky};
+use crate::airdrop::{self, AirDrop};
 use crate::alarm::{self, Alarm};
 use crate::apps::{Act, Apps, News};
 use crate::audio;
@@ -21,7 +22,7 @@ use crate::notify::{self, Notification, Reason};
 use crate::player::Player;
 use crate::privacy::{self, Sensor, Using};
 use crate::shots;
-use crate::{browser, i18n, notes, obs, prayer, raise, steam, torrents};
+use crate::{browser, i18n, notes, obs, prayer, raise, steam, torrents, tr};
 use crate::{
     calendar, clipboard, devices, focus, mpris, niri, power, screen, sound, spectrum, weather,
 };
@@ -32,6 +33,11 @@ use jiff::{Timestamp, Zoned, tz::TimeZone};
 use smithay_client_toolkit::{
     activation::{ActivationHandler, ActivationState, RequestData},
     compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region},
+    data_device_manager::{
+        DataDeviceManagerState,
+        data_device::{DataDevice, DataDeviceHandler},
+        data_offer::{DataOfferHandler, DragOffer},
+    },
     delegate_dispatch2, delegate_registry,
     dispatch2::Dispatch2,
     output::{OutputHandler, OutputState},
@@ -58,6 +64,8 @@ use wayland_client::{
     Connection, Proxy, QueueHandle,
     globals::registry_queue_init,
     protocol::{
+        wl_data_device::WlDataDevice,
+        wl_data_device_manager::DndAction,
         wl_output::{Transform, WlOutput},
         wl_pointer::{AxisRelativeDirection, AxisSource, WlPointer},
         wl_seat::WlSeat,
@@ -102,8 +110,11 @@ struct Panel {
     scrolls: bool,
     drawn: f64,
     dirty: bool,
-    input: [[i32; 4]; 2],
+    input: [[i32; 4]; 5],
 }
+
+/// What is dragged onto the island opens it after so long. The hint needs a third of that to come.
+const HINT: f64 = 0.9;
 
 /// When the next picture comes, if nothing happens before.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,6 +158,14 @@ struct Desktop {
     /// Lets a program come to the front.
     activation: Option<ActivationState>,
     pointer: Option<WlPointer>,
+    /// Tells what is dragged over the island.
+    drags: Option<DataDeviceManagerState>,
+    drag_device: Option<DataDevice>,
+    airdrop: AirDrop,
+    /// The type of what is dragged here, and whether it is on the island itself.
+    dragged: Option<(String, Option<bool>)>,
+    /// What is dragged beside the island counts too.
+    nearby: bool,
     /// Where and when a button was pressed last.
     pressed: Option<(WlSurface, u32)>,
     gpu: Gpu,
@@ -300,6 +319,11 @@ pub fn run(given: Given, font: &str, player: Player) -> Result<()> {
         fractional: globals.bind(&qh, 1..=1, Silent)?,
         activation: ActivationState::bind(&globals, &qh).ok(),
         pointer: None,
+        drags: DataDeviceManagerState::bind(&globals, &qh).ok(),
+        drag_device: None,
+        airdrop: AirDrop::default(),
+        dragged: None,
+        nearby: false,
         pressed: None,
         gpu: Gpu::new(&connection)?,
         painter: Painter::new(font),
@@ -351,6 +375,8 @@ pub fn run(given: Given, font: &str, player: Player) -> Result<()> {
             Ok(PostAction::Continue)
         })
         .map_err(|e| e.error)?;
+    desktop.nearby = desktop.config.airdrop_nearby && desktop.airdrop_tools().is_some();
+    desktop.set_up_airdrop();
     desktop.set_up_calendar();
     desktop.set_up_notes();
     desktop.set_up_capture();
@@ -499,10 +525,14 @@ fn complain(loaded: &Loaded) {
 
 /// With the program that keeps it after this one has lost the focus.
 fn copy(text: &str) {
-    let text = text.to_owned();
+    copy_as(text.to_owned(), &[]);
+}
+
+fn copy_as(text: String, arguments: &'static [&'static str]) {
     std::thread::spawn(move || {
         use std::io::Write;
         let done = std::process::Command::new("wl-copy")
+            .args(arguments)
             .stdin(std::process::Stdio::piped())
             .spawn()
             .and_then(|mut child| {
@@ -557,6 +587,11 @@ impl Desktop {
         self.place_islands(qh);
         self.send_options();
         self.send_saving();
+        if !self.config.enable_airdrop {
+            self.airdrop.stop();
+        }
+        self.nearby = self.config.airdrop_nearby && self.airdrop_tools().is_some();
+        self.set_up_airdrop();
         self.set_up_calendar();
         self.set_up_notes();
         self.set_up_capture();
@@ -801,8 +836,170 @@ impl Desktop {
     fn send_apps(&mut self) {
         let now = self.now();
         let window = self.niri.focused.as_ref().map(|w| w.app_id.as_str());
-        let (card, first) = self.apps.running(&self.config, window, now);
+        let (card, first) = match self.airdrop.card() {
+            Some((card, true)) => (Some(card), true),
+            // It only waits, so what goes on comes first.
+            Some((card, false)) => match self.apps.running(&self.config, window, now) {
+                (None, _) => (Some(card), false),
+                other => other,
+            },
+            None => self.apps.running(&self.config, window, now),
+        };
         self.each(|island| island.set_download(card.clone(), first));
+    }
+
+    fn hear_airdrop(&mut self, thread: u64, event: airdrop::Event) {
+        if matches!(event, airdrop::Event::Read) {
+            self.end_drag();
+        }
+        let arrived = self.airdrop.hears_files(thread, &event);
+        if self.config.copy_airdrop
+            && let Some(files) = arrived
+        {
+            copy_as(shots::addresses(files), &["--type", "text/uri-list"]);
+            // The card says it.
+            self.copies_from = self.now() + 1.;
+        }
+        self.airdrop.copies = self.config.copy_airdrop;
+        let news = self.airdrop.hear(thread, event);
+        self.send_apps();
+        if news && let Some((card, _)) = self.airdrop.card() {
+            let stays = self.config.notification_duration;
+            self.each(|island| island.show_card(card.clone(), stays));
+        }
+    }
+
+    fn act_on_airdrop(&mut self, button: Option<usize>) {
+        let card = self.panels.iter().find_map(|p| p.island.shown_card());
+        match card.and_then(|card| self.airdrop.press(card, button)) {
+            Some(airdrop::Act::Open(path)) => shots::open(&path),
+            Some(airdrop::Act::ShowFile(path)) => shots::show(path),
+            Some(airdrop::Act::Close) => {}
+            None => return,
+        }
+        self.each(Island::close);
+        self.send_apps();
+    }
+
+    /// Receives all the time, if the settings want it. One that the user has stopped stays so.
+    fn set_up_airdrop(&mut self) {
+        let always = self.config.airdrop_always && self.airdrop_tools().is_some();
+        if always == self.airdrop.always {
+            return;
+        }
+        self.airdrop.always = always;
+        self.airdrop.stop_receiving();
+        if always {
+            self.start_receiving();
+        }
+        self.send_apps();
+    }
+
+    /// Lets others send something for a while, or ends that. What is always on is only shown.
+    fn switch_receiving(&mut self) {
+        if !self.airdrop.is_receiving() {
+            self.start_receiving();
+        } else if !self.airdrop.always {
+            self.airdrop.stop_receiving();
+            self.send_apps();
+        }
+        if self.airdrop.always
+            && let Some(card) = self.airdrop.status()
+        {
+            let stays = self.config.notification_duration;
+            self.each(|island| island.show_card(card.clone(), stays));
+        }
+    }
+
+    fn start_receiving(&mut self) {
+        let Some(tools) = self.airdrop_tools() else {
+            eprintln!("{}", tr!("airdrop-not-installed"));
+            return;
+        };
+        let always = self.airdrop.always;
+        let thread = self.airdrop.next();
+        let handle = follow(
+            &self.handle,
+            |tell| airdrop::receive(tools, always, tell),
+            move |desktop, event| desktop.hear_airdrop(thread, event),
+        );
+        if let Some(handle) = handle {
+            self.airdrop.receives(thread, handle);
+            self.send_apps();
+        }
+    }
+
+    fn airdrop_tools(&self) -> Option<airdrop::Tools> {
+        let wanted = self.config.enable_airdrop && !self.player.is_demo();
+        wanted.then(airdrop::tools).flatten()
+    }
+
+    fn drag_offer(&self) -> Option<DragOffer> {
+        self.drag_device.as_ref()?.data().drag_offer()
+    }
+
+    /// On the island it can be dropped, and beside it nothing happens to it.
+    fn drag_to(&mut self, (x, y): (f64, f64)) {
+        let (Some(offer), Some((kind, was_on))) = (self.drag_offer(), self.dragged.clone()) else {
+            return;
+        };
+        let at = (x - f64::from(SURFACE.0) / 2., y);
+        let on = self
+            .panel(&offer.surface)
+            .is_some_and(|p| p.island.is_on(at));
+        if was_on == Some(on) {
+            return;
+        }
+        self.airdrop.held = on;
+        self.airdrop.near = !on && self.nearby;
+        self.dragged = Some((kind.clone(), Some(on)));
+        offer.accept_mime_type(offer.serial, on.then_some(kind));
+        // Never a move: the file stays where it is.
+        let action = if on {
+            DndAction::Copy
+        } else {
+            DndAction::empty()
+        };
+        offer.set_actions(action, action);
+        self.send_apps();
+        if on {
+            let hints = self.config.airdrop_hint;
+            self.hold_airdrop(if hints { HINT } else { 0. });
+        } else {
+            if was_on == Some(true) {
+                self.each(Island::close);
+            }
+            self.each_dragged(Island::come_near);
+        }
+    }
+
+    fn hold_airdrop(&mut self, delay: f64) {
+        if let Some((card, _)) = self.airdrop.card() {
+            self.each_dragged(|island| island.hold(card.clone(), delay));
+        }
+    }
+
+    /// The island to which something is dragged.
+    fn each_dragged(&mut self, mut change: impl FnMut(&mut Island)) {
+        let now = self.now();
+        let surface = self.drag_offer().map(|o| o.surface);
+        if let Some(p) = surface.and_then(|s| self.panel(&s)) {
+            // Delays count from now, not from the last frame.
+            p.island.now = p.island.now.max(now - SLOW_FRAME / 4.);
+            p.dirty = true;
+            change(&mut p.island);
+        }
+    }
+
+    /// The other program can forget what it has dragged.
+    fn end_drag(&self) {
+        if let Some(offer) = self.drag_offer().filter(|o| o.dropped) {
+            // Without an action that is a mistake of ours, and niri would end the connection.
+            if offer.selected_action == DndAction::Copy {
+                offer.finish();
+            }
+            offer.destroy();
+        }
     }
 
     fn act_on_app(&mut self, button: Option<usize>) {
@@ -1001,6 +1198,9 @@ impl Desktop {
             self.player.act(Action::Press(c), now);
             self.send_media();
         }
+        if let Command::AirDrop = command {
+            self.switch_receiving();
+        }
         if let (Command::Focus, Some(focus)) = (command, &self.services.focus) {
             focus.switched();
             crate::lock::tell_focus();
@@ -1012,7 +1212,7 @@ impl Desktop {
             Command::Toggle => island.open(),
             Command::Peek => island.peek(),
             Command::Hud(hud) => island.show_hud(hud),
-            Command::Player(_) | Command::Key(_) | Command::Focus => {}
+            Command::Player(_) | Command::Key(_) | Command::Focus | Command::AirDrop => {}
         });
     }
 
@@ -1119,6 +1319,7 @@ impl Desktop {
             }
             card::Sort::App(_) => self.act_on_app(button),
             card::Sort::Note => self.act_on_note(button, qh),
+            card::Sort::AirDrop => self.act_on_airdrop(button),
             // Its rows are windows.
             card::Sort::Privacy => {}
         }
@@ -1381,8 +1582,17 @@ impl Desktop {
                 (r.y + r.h).ceil() as i32,
             ]
         };
+        p.island.look_around(self.nearby);
         let live = p.island.live_input().map(place);
-        let input = [place(p.island.input()), live.unwrap_or_default()];
+        let island = p.island.around().unwrap_or_else(|| p.island.input());
+        let [left, right, below] = p.island.edges().map_or([[0; 4]; 3], |edges| {
+            edges.map(|r| {
+                let [x, _, w, bottom] = place(r);
+                let y = r.y.floor() as i32;
+                [x, y, w, bottom - y]
+            })
+        });
+        let input = [place(island), live.unwrap_or_default(), left, right, below];
         let surface = p.layer.wl_surface();
         if input != p.input {
             p.input = input;
@@ -1625,6 +1835,8 @@ impl PointerHandler for Desktop {
             // Delays count from now, not from the last frame.
             p.island.now = p.island.now.max(now - SLOW_FRAME / 4.);
             match &e.kind {
+                PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. }
+                    if p.island.steps_aside(at) => {}
                 PointerEventKind::Enter { .. } | PointerEventKind::Motion { .. } => {
                     p.island.pointer_moved(at);
                 }
@@ -1667,6 +1879,105 @@ impl PointerHandler for Desktop {
     }
 }
 
+impl DataDeviceHandler for Desktop {
+    fn enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &WlDataDevice,
+        x: f64,
+        y: f64,
+        _: &WlSurface,
+    ) {
+        let Some(offer) = self.drag_offer() else {
+            return;
+        };
+        let best = offer.with_mime_types(|types| airdrop::wanted(types).into_iter().next());
+        let wanted = !self.airdrop.is_busy() && self.airdrop_tools().is_some();
+        self.dragged = best.filter(|_| wanted).map(|kind| (kind, None));
+        if self.dragged.is_none() {
+            offer.accept_mime_type(offer.serial, None);
+            offer.set_actions(DndAction::empty(), DndAction::empty());
+        }
+        self.drag_to((x, y));
+    }
+
+    /// Also comes after a drop.
+    fn leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if self.dragged.take().is_some() {
+            self.each(Island::let_go);
+        }
+        let near = std::mem::take(&mut self.airdrop.near);
+        if std::mem::take(&mut self.airdrop.held) {
+            self.send_apps();
+            self.each(Island::close);
+        } else if near {
+            self.send_apps();
+        }
+    }
+
+    fn motion(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice, x: f64, y: f64) {
+        self.drag_to((x, y));
+    }
+
+    fn selection(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {}
+
+    fn drop_performed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataDevice) {
+        if self.dragged.take().is_some() {
+            self.each(Island::let_go);
+        }
+        let near = std::mem::take(&mut self.airdrop.near);
+        if !std::mem::take(&mut self.airdrop.held) {
+            if near {
+                self.send_apps();
+            }
+            return;
+        }
+        if let (Some(offer), Some(tools)) = (self.drag_offer(), self.airdrop_tools()) {
+            let pipes = offer.with_mime_types(airdrop::wanted).into_iter();
+            let pipes = pipes.filter_map(|kind| {
+                let pipe = offer.receive(kind.clone());
+                Some((kind, pipe.map_err(|e| eprintln!("{e}")).ok()?.into()))
+            });
+            let (pipes, thread) = (pipes.collect(), self.airdrop.next());
+            let handle = follow(
+                &self.handle,
+                |tell| airdrop::send(tools, pipes, tell),
+                move |desktop, event| desktop.hear_airdrop(thread, event),
+            );
+            if let Some(handle) = handle {
+                self.airdrop.sends(thread, handle);
+                self.send_apps();
+                // It can still be closed, if that was quick.
+                self.hold_airdrop(0.);
+                self.each(Island::let_go);
+                return;
+            }
+        }
+        self.send_apps();
+        self.each(Island::close);
+    }
+}
+
+impl DataOfferHandler for Desktop {
+    fn source_actions(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+    fn selected_action(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &mut DragOffer,
+        _: DndAction,
+    ) {
+    }
+}
+
 impl SeatHandler for Desktop {
     fn seat_state(&mut self) -> &mut SeatState {
         &mut self.seats
@@ -1681,6 +1992,8 @@ impl SeatHandler for Desktop {
     ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             self.pointer = self.seats.get_pointer(qh, &seat).ok();
+            let drags = self.drags.as_ref();
+            self.drag_device = drags.map(|d| d.get_data_device(qh, &seat));
         }
     }
     fn remove_capability(

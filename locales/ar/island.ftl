@@ -169,3 +169,38 @@ privacy-since-early = { $what } · منذ { $time } أو قبل ذلك
 privacy-past = { $what } · { $from } – { $until }
 privacy-past-short = { $what } · { $time }
 privacy-unknown = تطبيق غير معروف
+
+# AirDrop. $name is that of a device.
+airdrop-drop = أفلته هنا لإرساله
+airdrop-preparing = جارٍ التحضير…
+# This can take so long once after the computer has started.
+airdrop-starting = جارٍ التشغيل… حتى دقيقتين
+airdrop-searching = جارٍ البحث عن أجهزة…
+airdrop-nobody-yet = لا أحد بعد. افتح المشاركة على iPhone
+airdrop-choose = إرسال إلى
+airdrop-asking = في انتظار { $name }
+airdrop-sending = جارٍ الإرسال إلى { $name }
+airdrop-sent = أُرسل إلى { $name }
+airdrop-from = من { $name }
+airdrop-copied = نُسخ · من { $name }
+airdrop-items = { $count ->
+    [two] عنصران
+    [few] { $count } عناصر
+   *[other] { $count } عنصرًا
+}
+airdrop-unnamed = جهاز بلا اسم
+airdrop-unnamed-number = جهاز بلا اسم { $number }
+airdrop-visible = جاهز للاستقبال
+airdrop-everyone = يمكن لكل قريب الإرسال لمدة 10 دقائق
+airdrop-everyone-always = يمكن لكل قريب أن يرسل إليك ملفات
+airdrop-cancel = إلغاء
+airdrop-close = إغلاق
+airdrop-again = إعادة المحاولة
+airdrop-stop = إيقاف
+airdrop-no-radio = تعذر تشغيل AirDrop
+airdrop-nobody = لم يُعثر على أي جهاز
+airdrop-silent = لم يستجب. هل AirDrop مفتوح هناك؟
+airdrop-declined = رُفض الطلب
+airdrop-broken = فشل النقل
+airdrop-too-large = أكبر من 2 غيغابايت
+airdrop-unreadable = تعذرت قراءة هذا

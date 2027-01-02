@@ -157,3 +157,34 @@ privacy-since-early = { $what } · since { $time } or earlier
 privacy-past = { $what } · { $from } – { $until }
 privacy-past-short = { $what } · { $time }
 privacy-unknown = Unknown app
+
+# AirDrop. $name is that of a device.
+airdrop-drop = Drop it here to send it
+airdrop-preparing = Getting ready…
+# This can take so long once after the computer has started.
+airdrop-starting = Turning on… up to 2 minutes
+airdrop-searching = Looking for devices…
+airdrop-nobody-yet = Nobody yet. Open Share on the iPhone
+airdrop-choose = Send to
+airdrop-asking = Waiting for { $name }
+airdrop-sending = Sending to { $name }
+airdrop-sent = Sent to { $name }
+airdrop-from = From { $name }
+airdrop-copied = Copied · From { $name }
+airdrop-items = { $count } items
+airdrop-unnamed = Unnamed device
+airdrop-unnamed-number = Unnamed device { $number }
+airdrop-visible = Ready to receive
+airdrop-everyone = Everyone near can send for 10 minutes
+airdrop-everyone-always = Everyone near can send you files
+airdrop-cancel = Cancel
+airdrop-close = Close
+airdrop-again = Try again
+airdrop-stop = Stop
+airdrop-no-radio = AirDrop could not be turned on
+airdrop-nobody = No device found
+airdrop-silent = It did not answer. Is AirDrop open there?
+airdrop-declined = Declined
+airdrop-broken = The transfer failed
+airdrop-too-large = Larger than 2 GB
+airdrop-unreadable = This could not be read

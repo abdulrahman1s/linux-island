@@ -457,7 +457,7 @@ fn with_speed(phase: String, speed: Option<f64>) -> String {
     }
 }
 
-fn part(done: Option<u64>, total: Option<u64>) -> String {
+pub fn part(done: Option<u64>, total: Option<u64>) -> String {
     let write = |bytes: u64| size(bytes as f64);
     match (done, total.filter(|t| *t > 0)) {
         (Some(done), Some(total)) => tr!("steam-of", done = write(done), total = write(total)),

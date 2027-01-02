@@ -1,6 +1,7 @@
 //! A Dynamic Island for Wayland compositors with the layer shell, made for niri.
 
 mod agenda;
+mod airdrop;
 mod alarm;
 mod apps;
 mod audio;
