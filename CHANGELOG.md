@@ -1,5 +1,17 @@
 # Changelog
 
+# [0.7.0](https://github.com/abdulrahman1s/linux-island/compare/v0.6.2...v0.7.0) (2027-01-02)
+
+### Bug Fixes
+
+* the time to a prayer or an event can be seen beside the notch ([2e924b4](https://github.com/abdulrahman1s/linux-island/commit/2e924b483210cdd1c659e7622072fc876f7c5c65))
+
+### Features
+
+* an editor for screenshots: crop, resize, blur, cover, draw and write ([80affcb](https://github.com/abdulrahman1s/linux-island/commit/80affcb36cbaa97dfcec1316164790c10d19edb1))
+* azan at prayer times, with a choice of recordings, and media pauses meanwhile ([a9e8b58](https://github.com/abdulrahman1s/linux-island/commit/a9e8b58a5f947fa81f151564f1996f6b4a5ecc54))
+* choose the place for prayer times and the weather on a map, without the internet ([4722fb5](https://github.com/abdulrahman1s/linux-island/commit/4722fb50f2468dab59bf5ceb402af5767107ee10))
+
 ## [0.6.2](https://github.com/abdulrahman1s/linux-island/compare/v0.6.1...v0.6.2) (2027-01-02)
 
 ### Bug Fixes
