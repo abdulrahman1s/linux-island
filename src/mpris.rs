@@ -177,6 +177,10 @@ pub enum Command {
     Repeat(Repeat),
     /// Show the window of the player.
     Raise,
+    /// Pauses all players that play.
+    Hush,
+    /// Ends `Hush`. With `true`, those play again that nobody has touched since.
+    Unhush(bool),
 }
 
 enum Event {
@@ -237,6 +241,7 @@ pub fn start(changed: impl Fn(Option<Track>) -> bool + Send + 'static) -> Result
                 lost: None,
                 art: Art::default(),
                 loads: 0,
+                hushed: BTreeMap::new(),
                 alive: true,
             }
             .run(stream, &receiver);
@@ -575,6 +580,8 @@ struct Service {
     art: Art,
     loads: usize,
     alive: bool,
+    /// The players that `Hush` has paused, and whether they have said so.
+    hushed: BTreeMap<String, bool>,
 }
 
 impl Service {
@@ -865,7 +872,46 @@ impl Service {
         }
     }
 
+    fn hush(&mut self) {
+        for (name, p) in &self.players {
+            if p.info.playing && !self.hushed.contains_key(name) {
+                let flags = Flags::NO_REPLY_EXPECTED;
+                if self.call(name, PATH, PLAYER, "Pause", flags, &()).is_ok() {
+                    self.hushed.insert(name.clone(), false);
+                }
+            }
+        }
+    }
+
+    fn unhush(&mut self, resume: bool) {
+        for name in std::mem::take(&mut self.hushed).into_keys() {
+            let waits = self.players.get(&name).is_some_and(Player::usable);
+            if resume && waits {
+                let flags = Flags::NO_REPLY_EXPECTED;
+                let _ = self.call(&name, PATH, PLAYER, "Play", flags, &());
+            }
+        }
+    }
+
+    /// One that plays again, or has gone, is no longer ours.
+    fn watch_hushed(&mut self) {
+        let players = &self.players;
+        self.hushed.retain(|name, paused| {
+            let Some(p) = players.get(name) else {
+                return false;
+            };
+            let again = *paused && p.info.playing;
+            *paused |= !p.info.playing;
+            !again
+        });
+    }
+
     fn command(&mut self, command: Command) {
+        match command {
+            Command::Hush => return self.hush(),
+            Command::Unhush(resume) => return self.unhush(resume),
+            _ => {}
+        }
         let Some(name) = self.shown.as_ref().map(|t| t.player.clone()) else {
             return;
         };
@@ -900,6 +946,7 @@ impl Service {
             Command::Next => call(PLAYER, "Next"),
             Command::Previous => call(PLAYER, "Previous"),
             Command::Raise => call(ROOT, "Raise"),
+            Command::Hush | Command::Unhush(_) => return,
             Command::Shuffle(on) => set("Shuffle", on.into()),
             Command::Repeat(r) => {
                 let status = match r {
@@ -942,6 +989,7 @@ impl Service {
         if !self.alive {
             return;
         }
+        self.watch_hushed();
         // At the start the first answer is not always from the best player.
         if self.shown.is_none() && self.players.values().any(|p| p.question.is_some()) {
             return;
@@ -1633,6 +1681,30 @@ mod tests {
         old.change(vec![("PlaybackStatus", "Paused".into())]);
         let t = next().unwrap();
         assert_eq!((&*t.title, t.playing), ("Second", false));
+
+        // All that play are paused, and only those play again.
+        new.change(vec![("PlaybackStatus", "Playing".into())]);
+        assert!(settled("Second").playing);
+        handle.send(Command::Hush);
+        assert_eq!(new.call(), "Pause");
+        new.change(vec![("PlaybackStatus", "Paused".into())]);
+        assert!(!settled("Second").playing);
+        handle.send(Command::Unhush(true));
+        assert_eq!(new.call(), "Play");
+        new.change(vec![("PlaybackStatus", "Playing".into())]);
+        assert!(settled("Second").playing);
+        // One that someone has started and paused meanwhile is left alone.
+        handle.send(Command::Hush);
+        assert_eq!(new.call(), "Pause");
+        for (status, plays) in [("Paused", false), ("Playing", true), ("Paused", false)] {
+            new.change(vec![("PlaybackStatus", status.into())]);
+            assert_eq!(settled("Second").playing, plays);
+        }
+        handle.send(Command::Unhush(true));
+        let silent = Duration::from_millis(300);
+        assert!(new.calls.recv_timeout(silent).is_err());
+        assert!(old.calls.recv_timeout(silent).is_err());
+
         zbus::block_on(new.connection.release_name(format!("{PREFIX}new"))).unwrap();
         let next = || got.recv_timeout(Duration::from_secs(4)).unwrap();
         assert_eq!(next().unwrap().title, "New");

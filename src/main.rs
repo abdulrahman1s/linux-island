@@ -5,6 +5,7 @@ mod airdrop;
 mod alarm;
 mod apps;
 mod audio;
+mod azan;
 mod browser;
 mod calendar;
 mod capture;

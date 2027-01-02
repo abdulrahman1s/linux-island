@@ -202,7 +202,7 @@ fn sound_file(name: &str) -> Option<PathBuf> {
     let folders = std::iter::once(own).chain(glib::system_data_dirs());
     folders
         .map(|folder| folder.join("linux-island/sounds"))
-        .flat_map(|folder| ["oga", "wav"].map(|end| folder.join(format!("{name}.{end}"))))
+        .flat_map(|folder| ["ogg", "oga", "wav"].map(|end| folder.join(format!("{name}.{end}"))))
         .find(|file| file.exists())
 }
 

@@ -4,6 +4,7 @@
 //! the server at once, so nothing here has to keep up with it.
 
 use std::{
+    ffi::CStr,
     io::{BufReader, Read, Write},
     os::unix::net::UnixStream,
     path::Path,
@@ -102,6 +103,55 @@ fn play_at(socket: &Path, sound: Sound) -> Result<()> {
     server.ask(&Call::DrainPlaybackStream(stream))
 }
 
+/// Something long, in stereo. `next` gives up to so many frames, left and right in turn, and nothing
+/// at the end. Returns when all of it has been heard.
+pub fn stream(
+    socket: &Path,
+    name: &CStr,
+    rate: u32,
+    mut next: impl FnMut(usize) -> Vec<i16>,
+) -> Result<()> {
+    const FRAME: usize = 4;
+    let mut server = Server::connect(socket)?;
+    let mut props = Props::new();
+    props.set(Prop::MediaRole, c"music");
+    props.set(Prop::MediaName, name);
+    server.ask(&Call::CreatePlaybackStream(PlaybackStreamParams {
+        sample_spec: SampleSpec {
+            format: SampleFormat::S16Le,
+            channels: 2,
+            sample_rate: rate,
+        },
+        channel_map: ChannelMap::stereo(),
+        buffer_attr: BufferAttr {
+            max_length: u32::MAX,
+            // A quarter of a second: a new volume is heard soon.
+            target_length: rate / 4 * FRAME as u32,
+            pre_buffering: u32::MAX,
+            minimum_request_length: u32::MAX,
+            ..BufferAttr::default()
+        },
+        props,
+        ..PlaybackStreamParams::default()
+    }))?;
+    let reply = server.parse::<CreatePlaybackStreamReply>()?;
+    let mut room = reply.requested_bytes as usize;
+    loop {
+        if room >= FRAME {
+            let part = next(room / FRAME);
+            if part.is_empty() {
+                break;
+            }
+            let bytes: Vec<u8> = part.iter().flat_map(|s| s.to_le_bytes()).collect();
+            pulse::write_memblock(server.stream.get_mut(), reply.channel, &bytes, 0)?;
+            room = room.saturating_sub(bytes.len());
+        } else if let Call::Request(more) = server.hear()?.1 {
+            room += more.length as usize;
+        }
+    }
+    server.ask(&Call::DrainPlaybackStream(reply.channel))
+}
+
 /// `audio::Link` cannot send sound, and its time limits are made for a thread that waits forever.
 struct Server {
     stream: BufReader<UnixStream>,
@@ -142,6 +192,20 @@ impl Server {
         pulse::write_command_message(&mut bytes, self.serial, call, self.version)?;
         self.stream.get_mut().write_all(&bytes)?;
         loop {
+            match self.hear()? {
+                (serial, Call::Reply) if serial == self.serial => return Ok(()),
+                (serial, Call::Error(e)) if serial == self.serial => {
+                    bail!("the sound server refuses: {e:?}")
+                }
+                // It wants more, or says that it has started.
+                _ => {}
+            }
+        }
+    }
+
+    /// The next message that is known, which is in `answer` too.
+    fn hear(&mut self) -> Result<(u32, Call)> {
+        loop {
             let head = pulse::read_descriptor(&mut self.stream)?;
             if head.length > LARGEST_MESSAGE {
                 bail!("a message of {} bytes", head.length);
@@ -149,13 +213,9 @@ impl Server {
             self.answer.resize(head.length as usize, 0);
             self.stream.read_exact(&mut self.answer)?;
             match Call::read_tag_prefixed(&mut self.answer.as_slice(), self.version) {
-                Ok((serial, Call::Reply)) if serial == self.serial => return Ok(()),
-                Ok((serial, Call::Error(e))) if serial == self.serial => {
-                    bail!("the sound server refuses: {e:?}")
-                }
                 Ok((_, Call::PlaybackStreamKilled(_))) => bail!("the output went away"),
-                // It wants more, or says that it has started.
-                _ => {}
+                Ok(message) => return Ok(message),
+                Err(_) => {}
             }
         }
     }

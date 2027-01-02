@@ -114,6 +114,20 @@ impl Player {
         self.track.as_ref()
     }
 
+    /// Pauses everything that plays, for a while.
+    pub fn hush(&self) {
+        if let Source::Programs(handle) = &self.source {
+            handle.send(Command::Hush);
+        }
+    }
+
+    /// Ends that. What was paused plays again if `resume`.
+    pub fn unhush(&self, resume: bool) {
+        if let Source::Programs(handle) = &self.source {
+            handle.send(Command::Unhush(resume));
+        }
+    }
+
     pub const fn is_demo(&self) -> bool {
         matches!(self.source, Source::Demo(_))
     }

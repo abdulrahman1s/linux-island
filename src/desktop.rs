@@ -20,9 +20,10 @@ use crate::keys::Keys;
 use crate::notices::{self, Notices};
 use crate::notify::{self, Notification, Reason};
 use crate::player::Player;
+use crate::prayer::Prayer;
 use crate::privacy::{self, Sensor, Using};
 use crate::shots;
-use crate::{browser, i18n, notes, obs, prayer, raise, steam, torrents, tr};
+use crate::{azan, browser, i18n, notes, obs, prayer, raise, steam, torrents, tr};
 use crate::{
     calendar, clipboard, devices, focus, mpris, niri, power, screen, sound, spectrum, weather,
 };
@@ -188,6 +189,9 @@ struct Desktop {
     prayer_gone: Option<(Timestamp, bool)>,
     /// The one that is shown.
     prayer: Option<(Timestamp, bool)>,
+    /// The call that is heard now, and its number.
+    azan: Option<(u32, azan::Handle)>,
+    azans: u32,
     capture: Option<capture::Handle>,
     /// Who uses the microphone and the camera.
     captured: capture::State,
@@ -343,6 +347,8 @@ pub fn run(given: Given, font: &str, player: Player) -> Result<()> {
         prayers_seen: Timestamp::now(),
         prayer_gone: None,
         prayer: None,
+        azan: None,
+        azans: 0,
         capture: None,
         captured: capture::State::default(),
         privacy: privacy::Log::default(),
@@ -596,6 +602,12 @@ impl Desktop {
         self.set_up_notes();
         self.set_up_capture();
         self.set_up_apps();
+        if let Some((_, azan)) = &self.azan {
+            azan.set_volume(self.config.azan_volume);
+        }
+        if !self.config.enable_azan || !self.config.enable_prayer_times {
+            self.end_azan();
+        }
     }
 
     /// Starts and ends the calendar and the weather, as the settings want it.
@@ -696,7 +708,11 @@ impl Desktop {
             left: a.left,
             progress: a.progress,
         });
-        if began.is_some() && c.play_sound_on_prayer && !self.notices.focused() {
+        let calls = began
+            .map(|(prayer, _)| prayer)
+            .filter(|p| azan::wanted(c, *p).is_some())
+            .filter(|_| c.allow_azan_when_focused || !self.notices.focused());
+        if began.is_some() && calls.is_none() && c.play_sound_on_prayer && !self.notices.focused() {
             sound::play(sound::Sound::Event);
         }
         let live = prayer.or(step.live);
@@ -734,6 +750,53 @@ impl Desktop {
             }
         });
         self.send_sky();
+        if let Some(prayer) = calls {
+            self.call_to_prayer(prayer);
+        }
+    }
+
+    fn call_to_prayer(&mut self, prayer: Prayer) {
+        let c = &self.config;
+        let Some(voice) = azan::wanted(c, prayer) else {
+            return;
+        };
+        let (file, volume) = (azan::file(c, prayer, voice), c.azan_volume);
+        self.azans += 1;
+        let number = self.azans;
+        let azan = follow(
+            &self.handle,
+            |over| {
+                azan::start(file, volume, move || {
+                    over(());
+                })
+            },
+            move |desktop, ()| {
+                // Not that of one which was stopped for another.
+                if desktop.azan.as_ref().is_some_and(|(n, _)| *n == number) {
+                    desktop.end_azan();
+                }
+            },
+        );
+        if azan.is_some() && self.config.pause_media_on_azan {
+            self.player.hush();
+        }
+        self.azan = azan.map(|azan| (number, azan));
+    }
+
+    /// Someone wants to hear something else. The player then does what its button says.
+    fn stop_azan_for(&mut self, pressed: Control) {
+        if pressed == Control::PlayPause && self.azan.take().is_some() {
+            self.player.unhush(false);
+        }
+    }
+
+    /// Also when it has ended by itself. `false` if there is none.
+    fn end_azan(&mut self) -> bool {
+        let some = self.azan.take().is_some();
+        if some {
+            self.player.unhush(self.config.resume_media_after_azan);
+        }
+        some
     }
 
     /// It is time to look into the calendar again.
@@ -1195,11 +1258,15 @@ impl Desktop {
             return;
         }
         if let Command::Player(c) = command {
+            self.stop_azan_for(c);
             self.player.act(Action::Press(c), now);
             self.send_media();
         }
-        if let Command::AirDrop = command {
-            self.switch_receiving();
+        match command {
+            Command::AirDrop => self.switch_receiving(),
+            Command::Azan(prayer) => self.call_to_prayer(prayer),
+            Command::StopAzan => drop(self.end_azan()),
+            _ => {}
         }
         if let (Command::Focus, Some(focus)) = (command, &self.services.focus) {
             focus.switched();
@@ -1212,7 +1279,12 @@ impl Desktop {
             Command::Toggle => island.open(),
             Command::Peek => island.peek(),
             Command::Hud(hud) => island.show_hud(hud),
-            Command::Player(_) | Command::Key(_) | Command::Focus | Command::AirDrop => {}
+            Command::Player(_)
+            | Command::Key(_)
+            | Command::Focus
+            | Command::AirDrop
+            | Command::Azan(_)
+            | Command::StopAzan => {}
         });
     }
 
@@ -1449,6 +1521,7 @@ impl Desktop {
                 self.each(Island::close);
             }
             Action::DismissEvent => {
+                self.end_azan();
                 match self.prayer {
                     Some(_) => self.prayer_gone = self.prayer,
                     None => self.diary.dismiss(),
@@ -1484,7 +1557,12 @@ impl Desktop {
                     self.copies_from = now + 1.5;
                 }
             }
-            _ => self.player.act(action, now),
+            _ => {
+                if let Action::Press(c) = action {
+                    self.stop_azan_for(c);
+                }
+                self.player.act(action, now);
+            }
         }
     }
 

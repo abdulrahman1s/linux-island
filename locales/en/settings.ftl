@@ -65,6 +65,7 @@ section-weather = Weather
 section-widgets = Widgets
 section-screenshots = Screenshots
 section-prayer-times = Times
+section-azan = Azan
 section-airdrop-needs = On This Computer
 section-airdrop-setup = What You Need
 
@@ -194,6 +195,20 @@ set-show-screen-recording = Screen is recorded or shared
 set-enable-prayer-times = Prayer times
 set-time-before-prayer = Count down before
 set-play-sound-on-prayer = Play a sound
+set-enable-azan = Azan
+set-azan-voice = Azan of the prayers
+set-azan-file = File
+set-fajr-azan-voice = Azan of Fajr
+set-fajr-azan-file = File for Fajr
+set-azan-volume = Volume
+set-pause-media-on-azan = Pause what plays
+set-resume-media-after-azan = Go on afterwards
+set-allow-azan-when-focused = Also while Do Not Disturb is on
+set-azan-at-fajr = Play at Fajr
+set-azan-at-dhuhr = Play at Dhuhr
+set-azan-at-asr = Play at Asr
+set-azan-at-maghrib = Play at Maghrib
+set-azan-at-isha = Play at Isha
 set-prayer-place = Place
 set-prayer-method = Method
 set-prayer-asr = Asr
@@ -228,6 +243,10 @@ info-copy-airdrop = What you receive is also on the clipboard, to paste it somew
 info-prayer-place = Latitude and longitude. They stay on this computer. Without them, those of noctalia or of the weather are used.
 info-prayer-method = “Automatic” is that of the noctalia plugin for prayer times, or the Muslim World League.
 info-prayer-asr = Standard is that of the Shafi, Maliki and Hanbali schools.
+info-azan = Calls to prayer when its time comes. Swipe the prayer away or press play to stop it.
+info-fajr-azan-voice = The azan of Fajr has the sentence “prayer is better than sleep”, which the recordings here do not have. The takbir is the same for every prayer. For a whole azan of Fajr, choose a file of your own.
+info-azan-volume = Of the volume of your computer. It can be changed while the azan plays.
+info-pause-media-on-azan = Music and videos in all players and browsers. With “Silent” they are paused for three minutes.
 
 # Options with a picture
 choice-none = None
@@ -263,6 +282,14 @@ choice-notifications-mirror = Beside another program
 choice-notifications-server = Only the island
 choice-asr-standard = Standard
 choice-asr-hanafi = Hanafi
+
+# Recordings of the call to prayer
+azan-medina = Medina
+azan-azeez = Aaqib Azeez
+azan-andrewler = With the supplication
+azan-takbir = Only the takbir
+azan-none = Silent
+azan-file = Your own file
 
 # Ways to calculate prayer times
 method-auto = Automatic
@@ -301,6 +328,9 @@ unit-percent = %
 unit-pixels = px
 
 play-sound = Listen
+stop-sound = Stop
+choose-file = Choose…
+sound-files = Sounds
 more-information = More information
 
 about-version = Version { $version }

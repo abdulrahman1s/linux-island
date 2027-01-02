@@ -26,7 +26,7 @@ With a notch or without one. In English and Arabic.
 | **Screenshots** | Look at a new one, edit, copy or delete it |
 | **AirDrop** | Drag files, pictures, links or text onto the island and choose a device. See it go, and see what others send you. [Needs Omdrop](#airdrop) |
 | **Calendar and weather** | The next event with a button to join the meeting, a week or month view |
-| **Prayer times** | Calculated on your computer, for the place you choose |
+| **Prayer times** | Calculated on your computer, for the place you choose. With the azan if you want it: several recordings or your own file, its volume, and music and videos pause meanwhile |
 | **Privacy** | A sign while the microphone, the camera or a screen recording is on. Click it to see which apps use them, since when and for how long |
 | **Desktop** | Workspaces, keyboard language, and a tick when you copy something |
 | **Lock screen** | The island as your lock screen, with the player and small widgets. Off until you want it |
@@ -240,5 +240,6 @@ network, has to offer them its source under the same license.
 The programs contain work of others, whose licenses come with them:
 
 - [Inter](https://rsms.me/inter/), SIL Open Font License 1.1
+- recordings of the azan, [Creative Commons and public domain](assets/sounds/AZAN-LICENSE.txt)
 - [Phosphor](https://phosphoricons.com) and [Tabler](https://tabler.io/icons) icons, MIT
 - [Skia](https://skia.org), BSD 3-Clause

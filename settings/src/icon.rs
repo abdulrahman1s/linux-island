@@ -54,6 +54,7 @@ icons!(
     "smooth",
     "speaker",
     "star",
+    "stop-circle",
     "sun",
     "sunrise",
     "walk",

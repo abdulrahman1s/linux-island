@@ -65,6 +65,7 @@ section-weather = الطقس
 section-widgets = الأدوات
 section-screenshots = لقطات الشاشة
 section-prayer-times = المواقيت
+section-azan = الأذان
 section-airdrop-needs = على هذا الحاسوب
 section-airdrop-setup = ما تحتاج إليه
 
@@ -194,6 +195,20 @@ set-show-screen-recording = تسجيل الشاشة أو مشاركتها
 set-enable-prayer-times = مواقيت الصلاة
 set-time-before-prayer = العد التنازلي قبل الصلاة
 set-play-sound-on-prayer = تشغيل صوت
+set-enable-azan = الأذان
+set-azan-voice = أذان الصلوات
+set-azan-file = الملف
+set-fajr-azan-voice = أذان الفجر
+set-fajr-azan-file = ملف الفجر
+set-azan-volume = مستوى الصوت
+set-pause-media-on-azan = إيقاف ما يُشغَّل مؤقتًا
+set-resume-media-after-azan = المتابعة بعد الأذان
+set-allow-azan-when-focused = حتى عند تفعيل عدم الإزعاج
+set-azan-at-fajr = التشغيل عند الفجر
+set-azan-at-dhuhr = التشغيل عند الظهر
+set-azan-at-asr = التشغيل عند العصر
+set-azan-at-maghrib = التشغيل عند المغرب
+set-azan-at-isha = التشغيل عند العشاء
 set-prayer-place = المكان
 set-prayer-method = طريقة الحساب
 set-prayer-asr = العصر
@@ -228,6 +243,10 @@ info-copy-airdrop = ما تستلمه يُنسخ أيضًا إلى الحافظ�
 info-prayer-place = خط العرض وخط الطول. يبقيان على هذا الحاسوب. بدونهما يُستخدم موقع noctalia أو موقع الطقس.
 info-prayer-method = «تلقائي» هي طريقة إضافة مواقيت الصلاة في noctalia، أو رابطة العالم الإسلامي.
 info-prayer-asr = القياسي هو مذهب الشافعية والمالكية والحنابلة.
+info-azan = يُرفع الأذان عند دخول وقت الصلاة. لإيقافه مرّر الصلاة جانبًا أو اضغط زر التشغيل.
+info-fajr-azan-voice = في أذان الفجر عبارة «الصلاة خير من النوم»، وليست في التسجيلات المرفقة. أما التكبير فهو نفسه في كل أذان. لأذان فجر كامل اختر ملفًا من عندك.
+info-azan-volume = نسبة من مستوى صوت الحاسوب. يمكن تغييره أثناء الأذان.
+info-pause-media-on-azan = الموسيقى والمقاطع في كل المشغلات والمتصفحات. مع «صامت» تتوقف ثلاث دقائق.
 
 # خيارات مع صورة
 choice-none = بلا
@@ -263,6 +282,14 @@ choice-notifications-mirror = بجانب برنامج آخر
 choice-notifications-server = الجزيرة فقط
 choice-asr-standard = القياسي
 choice-asr-hanafi = الحنفي
+
+# تسجيلات الأذان
+azan-medina = المدينة المنورة
+azan-azeez = عاقب عزيز
+azan-andrewler = مع دعاء الأذان
+azan-takbir = التكبير فقط
+azan-none = صامت
+azan-file = ملف من عندك
 
 # طرق حساب مواقيت الصلاة
 method-auto = تلقائي
@@ -301,6 +328,9 @@ unit-percent = ٪
 unit-pixels = بكسل
 
 play-sound = استماع
+stop-sound = إيقاف
+choose-file = اختيار…
+sound-files = ملفات صوتية
 more-information = مزيد من المعلومات
 
 about-version = الإصدار { $version }

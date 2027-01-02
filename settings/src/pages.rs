@@ -2,7 +2,7 @@
 
 use crate::{
     apps, autostart,
-    config::{Notifications, Setting, ShowOn, Stored, WeatherProvider},
+    config::{AzanVoice, Notifications, Setting, ShowOn, Stored, WeatherProvider},
     preview::*,
     rows::{Page, Row, Section, column, label, row_box, tile},
     setup,
@@ -10,7 +10,7 @@ use crate::{
     tr,
 };
 use gtk::{gio, glib, prelude::*};
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 /// Name, icon, colour of its tile, and what builds it.
 pub struct Entry {
@@ -545,12 +545,56 @@ fn third_party(store: &Rc<Store>) -> gtk::Box {
     page.column
 }
 
+/// The file of a call to prayer, if it can be heard here.
+fn azan(voice: AzanVoice, own: &str) -> Option<PathBuf> {
+    match voice {
+        AzanVoice::None => None,
+        AzanVoice::File => Some(own.trim().into()).filter(|file: &PathBuf| file.is_file()),
+        _ => crate::sound_file(voice.file_name().trim_end_matches(".ogg")),
+    }
+}
+
 fn prayer(store: &Rc<Store>) -> gtk::Box {
     let page = Page::new(store, |c| c.enable_prayer_times);
     let card = page.first();
     card.main_switch("mosque", "enable_prayer_times");
     card.number("time_before_prayer", "unit-minutes");
-    card.switch("play_sound_on_prayer").sound("event");
+    card.switch("play_sound_on_prayer")
+        .sound("event")
+        .only_if(|c| !c.enable_azan);
+
+    let card = page.section("section-azan").info("info-azan");
+    card.main_switch("speaker", "enable_azan");
+    words(&card, "azan_voice", "azan")
+        .listen(|c| azan(c.azan_voice, &c.azan_file))
+        .only_if(|c| c.enable_azan);
+    card.file("azan_file")
+        .only_if(|c| c.enable_azan && c.azan_voice == AzanVoice::File);
+    words(&card, "fajr_azan_voice", "azan")
+        .info("info-fajr-azan-voice")
+        .listen(|c| azan(c.fajr_azan_voice, &c.fajr_azan_file))
+        .only_if(|c| c.enable_azan);
+    card.file("fajr_azan_file")
+        .only_if(|c| c.enable_azan && c.fajr_azan_voice == AzanVoice::File);
+    card.number("azan_volume", "unit-percent")
+        .info("info-azan-volume")
+        .only_if(|c| c.enable_azan);
+    card.switch("pause_media_on_azan")
+        .info("info-pause-media-on-azan")
+        .only_if(|c| c.enable_azan);
+    card.switch("resume_media_after_azan")
+        .only_if(|c| c.enable_azan && c.pause_media_on_azan);
+    card.switch("allow_azan_when_focused")
+        .only_if(|c| c.enable_azan);
+    for prayer in [
+        "azan_at_fajr",
+        "azan_at_dhuhr",
+        "azan_at_asr",
+        "azan_at_maghrib",
+        "azan_at_isha",
+    ] {
+        card.switch(prayer).only_if(|c| c.enable_azan);
+    }
 
     let card = page.section("section-prayer-times");
     card.text("prayer_place", "30.04, 31.24")

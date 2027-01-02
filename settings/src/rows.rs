@@ -7,7 +7,11 @@ use crate::{
     tr,
 };
 use gtk::{glib, prelude::*};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 pub type Condition = fn(&Config) -> bool;
 
@@ -170,6 +174,100 @@ impl Row {
             .insert_child_after(&button, self.line.first_child().as_ref());
         self
     }
+}
+
+impl Row {
+    /// A button to hear a file that depends on the settings, as loud as it will be, and to stop it.
+    pub fn listen(self, file: fn(&Config) -> Option<PathBuf>) -> Self {
+        let button = round_button("play-circle", &tr!("play-sound"));
+        let playing: Rc<RefCell<Option<gtk::MediaFile>>> = Rc::default();
+        let show = glib::clone!(
+            #[weak]
+            button,
+            move |on: bool| {
+                let (icon, text) = if on {
+                    ("stop-circle", tr!("stop-sound"))
+                } else {
+                    ("play-circle", tr!("play-sound"))
+                };
+                button.set_child(Some(&Icon::new(icon, 14)));
+                button.set_tooltip_text(Some(&text));
+            }
+        );
+        let stop = glib::clone!(
+            #[strong]
+            playing,
+            #[strong]
+            show,
+            move || {
+                if let Some(media) = playing.take() {
+                    media.pause();
+                    show(false);
+                }
+            }
+        );
+        button.connect_clicked(glib::clone!(
+            #[strong(rename_to = store)]
+            self.store,
+            #[strong]
+            playing,
+            #[strong]
+            stop,
+            move |_| {
+                if playing.borrow().is_some() {
+                    return stop();
+                }
+                let config = store.config();
+                let Some(file) = file(&config) else { return };
+                let media = gtk::MediaFile::for_filename(&file);
+                media.set_volume(loudness(&config));
+                media.connect_ended_notify(glib::clone!(
+                    #[strong]
+                    stop,
+                    move |media| {
+                        if media.is_ended() {
+                            stop();
+                        }
+                    }
+                ));
+                media.play();
+                playing.replace(Some(media));
+                show(true);
+            }
+        ));
+        // Not any longer when nobody can stop it.
+        button.connect_unmap(glib::clone!(
+            #[strong]
+            stop,
+            move |_| stop()
+        ));
+        let last = Cell::new(None);
+        self.store.follow(glib::clone!(
+            #[weak]
+            button,
+            move |store| {
+                let config = store.config();
+                let now = file(&config);
+                button.set_visible(now.is_some());
+                let before = last.replace(now.clone());
+                if before != now {
+                    stop();
+                }
+                last.set(now);
+                if let Some(media) = &*playing.borrow() {
+                    media.set_volume(loudness(&config));
+                }
+            }
+        ));
+        self.line
+            .insert_child_after(&button, self.line.first_child().as_ref());
+        self
+    }
+}
+
+/// The island uses the same curve.
+fn loudness(c: &Config) -> f64 {
+    (c.azan_volume / 100.).powi(3)
 }
 
 fn round_button(icon: &str, name: &str) -> gtk::Button {
@@ -357,6 +455,58 @@ impl Section {
             }
         ));
         self.simple(&title_of(name), &entry, self.on)
+    }
+
+    /// A file with a sound: its name, and a button to choose another one.
+    pub fn file(&self, name: &'static str) -> Row {
+        let button = gtk::Button::builder().valign(gtk::Align::Center).build();
+        self.store.follow(glib::clone!(
+            #[weak]
+            button,
+            move |store| {
+                let value = store.value(name);
+                let path = Path::new(value.as_str().unwrap_or_default());
+                let text = path.file_name().map_or_else(
+                    || tr!("choose-file"),
+                    |name| name.to_string_lossy().into_owned(),
+                );
+                let text = gtk::Label::builder()
+                    .label(text)
+                    .ellipsize(gtk::pango::EllipsizeMode::Middle)
+                    .max_width_chars(24)
+                    .build();
+                button.set_child(Some(&text));
+                button.set_tooltip_text(path.to_str().filter(|p| !p.is_empty()));
+            }
+        ));
+        button.connect_clicked(glib::clone!(
+            #[strong(rename_to = store)]
+            self.store,
+            move |button| {
+                let filter = gtk::FileFilter::new();
+                filter.add_mime_type("audio/*");
+                filter.set_name(Some(&tr!("sound-files")));
+                let dialog = gtk::FileDialog::builder()
+                    .title(title_of(name))
+                    .default_filter(&filter)
+                    .build();
+                let window = button.root().and_downcast::<gtk::Window>();
+                let store = store.clone();
+                dialog.open(
+                    window.as_ref(),
+                    gtk::gio::Cancellable::NONE,
+                    move |chosen| {
+                        // An error is only that nothing was chosen.
+                        if let Some(path) = chosen.ok().and_then(|file| file.path())
+                            && let Some(path) = path.to_str()
+                        {
+                            store.set(name, path.to_owned().store());
+                        }
+                    },
+                );
+            }
+        ));
+        self.simple(&title_of(name), &button, self.on)
     }
 
     /// A number with its unit, which can be typed, above a slider with steps.

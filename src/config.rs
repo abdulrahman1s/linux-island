@@ -120,6 +120,10 @@ choices! {
     WeatherProvider { OpenMeteo = "open-meteo", Google = "google" }
     LockStyle { Glass = "glass", Clear = "clear", Frosted = "frosted" }
     Notifications { Off = "off", Mirror = "mirror", Server = "server" }
+    AzanVoice {
+        Medina = "medina", Azeez = "azeez", Andrewler = "andrewler", Takbir = "takbir",
+        None = "none", File = "file",
+    }
     AsrShadow { Standard = "standard", Hanafi = "hanafi" }
     PrayerMethod {
         Auto = "auto", MuslimWorldLeague = "muslim_world_league", NorthAmerica = "north_america",
@@ -134,6 +138,14 @@ choices! {
     Widget {
         Battery = "battery", Connectivity = "connectivity", Focus = "focus",
         Calendar = "calendar", Weather = "weather",
+    }
+}
+
+impl AzanVoice {
+    /// Of a recording that comes with the program, in the folder with the sounds.
+    pub fn file_name(self) -> String {
+        let name = self.store();
+        format!("azan-{}.ogg", name.as_str().unwrap_or_default())
     }
 }
 
@@ -439,6 +451,25 @@ settings! {
     /// In minutes.
     time_before_prayer: f64 = 15., 5 to 60 step 5;
     play_sound_on_prayer: bool = true;
+    /// The call to prayer, in place of that sound.
+    enable_azan: bool = false;
+    /// `takbir` is only the beginning, `none` is silent and only pauses what plays, and `file` is
+    /// `azan_file`.
+    azan_voice: AzanVoice = AzanVoice::Medina;
+    azan_file: String = String::new();
+    /// The call to Fajr has a sentence more, which none of ours has. Its beginning is the same.
+    fajr_azan_voice: AzanVoice = AzanVoice::Takbir;
+    fajr_azan_file: String = String::new();
+    /// In percent, of the volume of the computer.
+    azan_volume: f64 = 70., 5 to 100 step 5;
+    pause_media_on_azan: bool = true;
+    resume_media_after_azan: bool = true;
+    azan_at_fajr: bool = true;
+    azan_at_dhuhr: bool = true;
+    azan_at_asr: bool = true;
+    azan_at_maghrib: bool = true;
+    azan_at_isha: bool = true;
+    allow_azan_when_focused: bool = false;
 
     // Notifications of apps
     /// `mirror` shows what another program gets, and `server` takes its place.

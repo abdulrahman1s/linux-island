@@ -19,8 +19,8 @@ rm -rf "out/$folder"
 # The folders of ~/.local and /usr/local. The settings app looks for the sounds beside its own.
 share=out/$folder/share
 install -D "$built/$target/release/$program" -t "out/$folder/bin"
-install -Dm644 assets/sounds/*.wav -t "$share/linux-island/sounds"
-install -Dm644 LICENSE assets/fonts/Inter-LICENSE.txt "${licenses[@]}" -t "$share/licenses/$program"
+install -Dm644 assets/sounds/*.{wav,ogg} -t "$share/linux-island/sounds"
+install -Dm644 LICENSE assets/sounds/AZAN-LICENSE.txt assets/fonts/Inter-LICENSE.txt "${licenses[@]}" -t "$share/licenses/$program"
 if [ "$1" = settings ]; then
   install -Dm644 settings/data/*.desktop -t "$share/applications"
   install -Dm644 settings/data/*.svg -t "$share/icons/hicolor/scalable/apps"

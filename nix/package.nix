@@ -82,9 +82,9 @@ callPackage ./libraries.nix { } {
         ]
       }
     # The settings app plays them too.
-    install -Dm644 -t $out/share/linux-island/sounds assets/sounds/*.wav
+    install -Dm644 -t $out/share/linux-island/sounds assets/sounds/*.{wav,ogg}
     install -Dm644 -t $out/share/licenses/linux-island \
-      assets/Skia-LICENSE.txt assets/fonts/Inter-LICENSE.txt assets/icons/*-LICENSE.txt
+      assets/sounds/AZAN-LICENSE.txt assets/Skia-LICENSE.txt assets/fonts/Inter-LICENSE.txt assets/icons/*-LICENSE.txt
   '';
 
   meta = {

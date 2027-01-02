@@ -39,6 +39,7 @@ cli-commands =
       brightness|keyboard up|down [PERCENT]
       play-pause | next | previous
       airdrop                                الاستقبال عبر AirDrop لعشر دقائق، أو إيقافه
+      azan [fajr|stop]                       الأذان كما عند دخول وقته، أو إيقافه
 cli-needs-value = يحتاج { $option } إلى قيمة
 cli-no-size = «{ $value }» ليس حجمًا مثل 165x33
 cli-no-language = لا توجد ترجمة للغة «{ $value }» بعد. المتاح: { $languages }

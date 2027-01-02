@@ -6,6 +6,7 @@ use crate::icons::Icon;
 use crate::island::{Control, Hud, HudKind};
 use crate::keys::{Key, STEP};
 use crate::pods::Pods;
+use crate::prayer::Prayer;
 use crate::tr;
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
@@ -25,6 +26,9 @@ pub enum Command {
     Focus,
     /// Begins to receive, or ends it.
     AirDrop,
+    /// As when the time of a prayer comes.
+    Azan(Prayer),
+    StopAzan,
 }
 
 impl std::str::FromStr for Command {
@@ -39,6 +43,9 @@ impl std::str::FromStr for Command {
             ["focus"] => Self::Focus,
             ["peek"] => Self::Peek,
             ["airdrop"] => Self::AirDrop,
+            ["azan"] => Self::Azan(Prayer::Dhuhr),
+            ["azan", "fajr"] => Self::Azan(Prayer::Fajr),
+            ["azan", "stop"] => Self::StopAzan,
             ["play-pause"] => Self::Player(Control::PlayPause),
             ["next"] => Self::Player(Control::Next),
             ["previous"] => Self::Player(Control::Previous),
