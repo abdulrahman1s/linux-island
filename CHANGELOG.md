@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.6.2](https://github.com/abdulrahman1s/linux-island/compare/v0.6.1...v0.6.2) (2027-01-02)
+
+### Bug Fixes
+
+* the live waveform is as lively with quiet music as with loud music ([5720c5d](https://github.com/abdulrahman1s/linux-island/commit/5720c5dbdc99677d23054254714a065b4a10aad1))
+
 ## [0.6.1](https://github.com/abdulrahman1s/linux-island/compare/v0.6.0...v0.6.1) (2027-01-02)
 
 ### Bug Fixes
