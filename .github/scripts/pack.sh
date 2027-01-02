@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pack.sh island|settings: build one of the programs for this computer, and put it into out/
+# pack.sh island|settings: build one of the packages for this computer, and put it into out/
 # with the licenses of what is in it, and a checksum.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -22,6 +22,7 @@ install -D "$built/$target/release/$program" -t "out/$folder/bin"
 install -Dm644 assets/sounds/*.{wav,ogg} -t "$share/linux-island/sounds"
 install -Dm644 LICENSE assets/sounds/AZAN-LICENSE.txt assets/fonts/Inter-LICENSE.txt "${licenses[@]}" -t "$share/licenses/$program"
 if [ "$1" = settings ]; then
+  install -D "$built/$target/release/linux-island-editor" -t "out/$folder/bin"
   install -Dm644 settings/data/*.desktop -t "$share/applications"
   install -Dm644 settings/data/*.svg -t "$share/icons/hicolor/scalable/apps"
 fi

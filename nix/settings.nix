@@ -5,6 +5,7 @@
   wrapGAppsHook4,
   gst_all_1,
   gtk4,
+  wl-clipboard,
 }:
 
 callPackage ./libraries.nix { folder = "settings"; } {
@@ -35,6 +36,11 @@ callPackage ./libraries.nix { folder = "settings"; } {
     gst_all_1.gstreamer
   ];
 
+  # For the editor of screenshots.
+  preFixup = ''
+    gappsWrapperArgs+=(--suffix PATH : ${lib.makeBinPath [ wl-clipboard ]})
+  '';
+
   postInstall = ''
     install -Dm644 -t $out/share/linux-island/sounds ../assets/sounds/*.{wav,ogg}
     install -Dm644 data/*.desktop -t $out/share/applications
@@ -44,7 +50,7 @@ callPackage ./libraries.nix { folder = "settings"; } {
   '';
 
   meta = {
-    description = "Settings of linux-island";
+    description = "Settings of linux-island, and its editor of screenshots";
     homepage = "https://github.com/abdulrahman1s/linux-island";
     license = lib.licenses.agpl3Only;
     mainProgram = "linux-island-settings";

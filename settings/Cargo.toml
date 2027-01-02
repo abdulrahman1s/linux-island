@@ -6,6 +6,8 @@ description = "Settings of linux-island"
 repository = "https://github.com/abdulrahman1s/linux-island"
 license = "AGPL-3.0-only"
 publish = false # to crates.io
+# The editor of screenshots is in src/bin.
+default-run = "linux-island-settings"
 
 # A package of its own beside the island, with its own Cargo.lock: the island does not wait for
 # GTK, and nix/libraries.nix builds the libraries of one package. They share files of ../src.

@@ -13,6 +13,7 @@ mod fade;
 mod i18n;
 mod icon;
 mod intro;
+mod look;
 mod pages;
 mod preview;
 mod rows;
@@ -110,7 +111,7 @@ fn main() -> Result<glib::ExitCode> {
     app.connect_startup(glib::clone!(
         #[strong]
         options,
-        move |_| start(&options)
+        move |_| look::start(options.dark, &[])
     ));
     app.connect_activate(move |app| {
         if let Some(window) = app.active_window() {
@@ -125,7 +126,7 @@ fn main() -> Result<glib::ExitCode> {
         } else {
             window::build(app, &store, &options.page, options.size)
         };
-        if let Err(error) = add_font(&window) {
+        if let Err(error) = look::add_font(&window) {
             eprintln!("{error:#}");
         }
         window.present();
@@ -142,57 +143,6 @@ fn main() -> Result<glib::ExitCode> {
     });
     // Our own options are read already.
     Ok(app.run_with_args::<&str>(&[]))
-}
-
-fn start(options: &Options) {
-    if i18n::language().right_to_left {
-        gtk::Widget::set_default_direction(gtk::TextDirection::Rtl);
-    } else {
-        gtk::Widget::set_default_direction(gtk::TextDirection::Ltr);
-    }
-    let display = gtk::gdk::Display::default().expect("GTK has started");
-    let css = gtk::CssProvider::new();
-    css.connect_parsing_error(|_, section, error| eprintln!("{section}: {error}"));
-    css.load_from_string(include_str!("style.css"));
-    let settings = gtk::Settings::default().expect("there is a display");
-    if let Some(dark) = options.dark {
-        settings.set_gtk_interface_color_scheme(if dark {
-            gtk::InterfaceColorScheme::Dark
-        } else {
-            gtk::InterfaceColorScheme::Light
-        });
-    }
-    // The style asks for dark, GTK's own theme too; a provider has to be told.
-    let follow = glib::clone!(
-        #[strong]
-        css,
-        move |settings: &gtk::Settings| {
-            css.set_prefers_color_scheme(settings.gtk_interface_color_scheme());
-        }
-    );
-    follow(&settings);
-    settings.connect_gtk_interface_color_scheme_notify(follow);
-    gtk::style_context_add_provider_for_display(
-        &display,
-        &css,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
-}
-
-/// The font of the island, which is part of the program: it does not have to be installed.
-fn add_font(window: &gtk::ApplicationWindow) -> Result<()> {
-    use std::{io::Write, os::fd::AsRawFd};
-    const FONT: &[u8] = include_bytes!("../../assets/fonts/InterVariable.ttf");
-    let memory = rustix::fs::memfd_create("font", rustix::fs::MemfdFlags::CLOEXEC)?;
-    let mut file = std::fs::File::from(memory);
-    file.write_all(FONT)?;
-    let fonts = window.pango_context().font_map();
-    fonts
-        .context("no fonts")?
-        .add_font_file(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
-    // The path has to stay good as long as the program runs.
-    std::mem::forget(file);
-    Ok(())
 }
 
 /// A sound of the island. Packages put them into `share/linux-island/sounds`.

@@ -23,7 +23,7 @@ With a notch or without one. In English and Arabic.
 | **Notifications** | With their buttons, beside those of your desktop or in place of them |
 | **Downloads** | Live progress from browsers, Steam and qBittorrent, then *Open* and *Show in folder* |
 | **OBS Studio** | Time of a recording or a stream, with *Pause*, *Stop* and *Save replay* |
-| **Screenshots** | Look at a new one, edit, copy or delete it |
+| **Screenshots** | Look at a new one, [edit](#screenshots), copy or delete it |
 | **AirDrop** | Drag files, pictures, links or text onto the island and choose a device. See it go, and see what others send you. [Needs Omdrop](#airdrop) |
 | **Calendar and weather** | The next event with a button to join the meeting, a week or month view |
 | **Prayer times** | Calculated on your computer, for the place you choose. With the azan if you want it: several recordings or your own file, its volume, and music and videos pause meanwhile |
@@ -65,7 +65,7 @@ It then starts with each graphical session that has `graphical-session.target`, 
 | --- | --- |
 | `settings` | The content of `config.toml`, see [Settings](#settings) |
 | `arguments` | Such as `[ "--language" "ar" ]` |
-| `settingsPackage` | `null` leaves the settings app and GTK out |
+| `settingsPackage` | `null` leaves the settings app, the editor of screenshots and GTK out |
 | `airDrop.enable` | See [AirDrop](#airdrop). Off by default |
 | `lockScreen.enable` | See [Lock screen](#lock-screen). Off by default |
 
@@ -73,13 +73,13 @@ To only look at it, with songs that do not exist: `nix run github:abdulrahman1s/
 
 ### Other distributions
 
-[Releases](https://github.com/abdulrahman1s/linux-island/releases) have both programs with checksums. They are built
+[Releases](https://github.com/abdulrahman1s/linux-island/releases) have both packages with checksums. They are built
 on Ubuntu, and need the libraries of a distribution at least as new:
 
 | | Built on | Needs |
 | --- | --- | --- |
 | `linux-island` | Ubuntu 24.04 | EGL, Wayland, fontconfig, FreeType, xkbcommon, PAM, and the programs `curl` for artwork and `wl-copy` for links |
-| `linux-island-settings` | Ubuntu 26.04 | GTK 4.20, and the good plugins of GStreamer to play sounds |
+| `linux-island-settings` | Ubuntu 26.04 | GTK 4.20, and the good plugins of GStreamer to play sounds. It has `linux-island-editor` too, which copies with `wl-copy` |
 
 ```console
 $ sha256sum --check linux-island*.sha256
@@ -120,6 +120,15 @@ binds {
 
 They change the volume and the brightness themselves, so these replace the binds with `wpctl` and `brightnessctl`. Steps are
 6.25 %; `volume up 5 150` goes up by 5 % and to at most 150 %. `linux-island --help` has all commands.
+
+### Screenshots
+
+The pencil beside a new screenshot opens it in `linux-island-editor`, which also takes a file: `linux-island-editor picture.png`.
+Crop, resize, turn and flip it, hide parts, and draw and write on it. All of it can be changed until you save, and the file is
+only replaced then. Each tool has a key, which its tooltip says; Shift makes squares, circles and straight lines.
+
+*Blur* and *Pixelate* leave only coarse blocks in the file, but for passwords take *Cover*, which leaves nothing.
+Another editor can be set as *Edit with* in the settings (`screenshot_editor`).
 
 ## Settings
 

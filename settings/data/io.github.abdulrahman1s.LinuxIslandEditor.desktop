@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Island Editor
+Name[ar]=محرّر لينكس آيلاند
+Comment=Crop, blur and draw on screenshots
+Comment[ar]=قص لقطات الشاشة وتمويهها والرسم عليها
+Exec=linux-island-editor %f
+Icon=io.github.abdulrahman1s.LinuxIslandEditor
+Categories=Graphics;RasterGraphics;2DGraphics;
+Keywords=screenshot;crop;blur;annotate;
+StartupNotify=true

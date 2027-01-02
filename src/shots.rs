@@ -23,7 +23,8 @@ use std::{
 pub const BUTTONS: [Sign; 4] = [Sign::Edit, Sign::Copy, Sign::Folder, Sign::Trash];
 
 /// Programs that can draw on a picture and save it, with what they are called with.
-const EDITORS: [(&str, &[&str]); 7] = [
+const EDITORS: [(&str, &[&str]); 8] = [
+    ("linux-island-editor", &["{}"]),
     ("satty", &["--filename", "{}", "--output-filename", "{}"]),
     ("swappy", &["-f", "{}", "-o", "{}"]),
     ("gradia", &["{}"]),
@@ -92,31 +93,51 @@ pub fn open(path: &Path) {
     }
 }
 
-/// `editor` is the user's own, with words after it if it needs some.
-pub fn edit(path: &Path, editor: &str) {
+/// All that can be tried. `editor` is the user's own, with words after it if it needs some.
+fn editors(path: &Path, editor: &str) -> Vec<Command> {
     let mut words = editor.split_whitespace();
-    if let Some(program) = words.next() {
+    let own = words.next().map(|program| {
         let mut command = Command::new(program);
         command.args(words).arg(path);
-        match start(command) {
-            Ok(()) => return,
-            Err(e) => eprintln!("{program}: {e}"),
-        }
-    }
-    for (program, arguments) in EDITORS {
-        let mut command = Command::new(program);
-        for a in arguments {
+        command
+    });
+    let others = EDITORS.iter().map(|(program, arguments)| {
+        // Ours can be beside the island, in a folder that is not in the PATH.
+        let beside = std::env::current_exe().map(|own| own.with_file_name(program));
+        let beside = beside.ok().filter(|file| file.exists());
+        let mut command = Command::new(beside.unwrap_or_else(|| program.into()));
+        for a in *arguments {
             if *a == "{}" {
                 command.arg(path);
             } else {
                 command.arg(a);
             }
         }
-        if start(command).is_ok() {
-            return;
+        command
+    });
+    own.into_iter().chain(others).collect()
+}
+
+/// Starts the first that is installed.
+fn start_one(commands: Vec<Command>) -> bool {
+    commands.into_iter().any(|command| {
+        let program = command.get_program().to_owned();
+        match start(command) {
+            Ok(()) => true,
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => {
+                eprintln!("{}: {e}", program.display());
+                false
+            }
         }
+    })
+}
+
+/// In the user's own editor, in ours, or in another one.
+pub fn edit(path: &Path, editor: &str) {
+    if !start_one(editors(path, editor)) {
+        open(path);
     }
-    open(path);
 }
 
 pub fn copy(path: &Path) -> Result<()> {
@@ -236,6 +257,30 @@ mod tests {
             addresses(&files),
             "file:///a/Bild%201%C3%A4.png\r\nfile:///a/b%25.txt\r\n"
         );
+    }
+
+    #[test]
+    fn chooses_an_editor() {
+        let path = Path::new("/a/Bild 1.png");
+        let words = |command: &Command| {
+            let arguments = command.get_args();
+            let all = std::iter::once(command.get_program()).chain(arguments);
+            all.map(|w| w.to_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        for nothing in ["", "  "] {
+            let all = editors(path, nothing);
+            assert_eq!(words(&all[0]), ["linux-island-editor", "/a/Bild 1.png"]);
+            assert_eq!(all[1].get_program(), "satty");
+        }
+        let all = editors(path, "gimp --new-instance");
+        assert_eq!(words(&all[0]), ["gimp", "--new-instance", "/a/Bild 1.png"]);
+        assert_eq!(all[1].get_program(), "linux-island-editor");
+
+        // One that is missing does not stop the next.
+        let missing = || Command::new("/nonexistent/linux-island-editor");
+        assert!(start_one(vec![missing(), Command::new("true")]));
+        assert!(!start_one(vec![missing()]));
     }
 
     #[test]

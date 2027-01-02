@@ -2,6 +2,11 @@
 # without a real GPU.
 { pkgs, module }:
 
+let
+  picture = pkgs.runCommand "picture.png" { nativeBuildInputs = [ pkgs.imagemagick ]; } ''
+    magick -size 800x500 gradient:blue-orange png:$out
+  '';
+in
 pkgs.testers.runNixOSTest {
   name = "linux-island-module";
   extraPythonPackages = python: [ python.pillow ];
@@ -195,6 +200,16 @@ pkgs.testers.runNixOSTest {
             "systemctl --user --machine=alice@ is-active linux-island", timeout=timedelta(seconds=30)
         )
         machine.wait_until_succeeds("ls /run/user/1000/linux-island.*.sock", timeout=timedelta(seconds=60))
+
+    with subtest("the editor of screenshots is found, and is no part of the island"):
+        folder = "/run/user/1000/linux-island"
+        alice(f"RUNTIME_DIRECTORY={folder} {folder}/linux-island-editor ${picture}")
+        editor = "pgrep -u alice -f bin/linux-island-editor"
+        machine.wait_until_succeeds(editor, timeout=timedelta(seconds=30))
+        machine.fail("systemctl --user --machine=alice@ status linux-island | grep linux-island-editor")
+        machine.sleep(5)
+        machine.screenshot("editor")
+        machine.succeed("pkill -u alice -f bin/linux-island-editor")
 
     def switch(name):
         machine.succeed(f"/run/booted-system/specialisation/{name}/bin/switch-to-configuration test")

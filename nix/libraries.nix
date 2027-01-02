@@ -40,6 +40,7 @@ let
       "nativeCheckInputs"
       "postInstall"
       "preCheck"
+      "preFixup"
     ]
     // {
       pname = "${package.pname}-libraries";

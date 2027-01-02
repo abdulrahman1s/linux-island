@@ -34,6 +34,10 @@ macro_rules! files {
                 "settings",
                 include_str!(concat!("../locales/", $code, "/settings.ftl")),
             ),
+            (
+                "editor",
+                include_str!(concat!("../locales/", $code, "/editor.ftl")),
+            ),
         ]
     };
 }

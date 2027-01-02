@@ -26,6 +26,8 @@ let
   # becomes a unit of its own.
   run = lib.concatStringsSep " " [
     "${config.systemd.package}/bin/systemd-run --user --quiet --collect --slice=app.slice"
+    # What an editor has copied comes from a program that stays when the editor ends.
+    "--property=ExitType=cgroup"
     # With it the window may come to the front.
     "\${XDG_ACTIVATION_TOKEN:+--setenv=XDG_ACTIVATION_TOKEN} --"
   ];
@@ -40,10 +42,14 @@ let
 
   start = pkgs.writeShellScript "linux-island-start" ''
     PATH=$PATH''${PATH:+:}${
-      lib.makeBinPath [
-        pkgs.coreutils
-        pkgs.xdg-utils
-      ]
+      lib.makeBinPath (
+        [
+          pkgs.coreutils
+          pkgs.xdg-utils
+        ]
+        # It has the editor too.
+        ++ lib.optional (cfg.settingsPackage != null) cfg.settingsPackage
+      )
     }
 
     # The island and its settings app read only the file of the user. A link to the store tells
@@ -71,7 +77,7 @@ let
         ''
     }
     # Only those that are there: the island tries one calendar or editor after the other.
-    for name in xdg-open gnome-calendar evolution satty swappy gradia ksnip pinta krita gimp; do
+    for name in xdg-open gnome-calendar evolution linux-island-editor satty swappy gradia ksnip pinta krita gimp; do
       if command -v "$name" > /dev/null; then
         ln -sf ${outside} "$RUNTIME_DIRECTORY/$name"
       fi
@@ -94,7 +100,7 @@ in
       type = lib.types.nullOr lib.types.package;
       default = own.settings;
       defaultText = lib.literalExpression "linux-island.packages.\${system}.settings";
-      description = "The settings app, or `null` to leave it and GTK out.";
+      description = "The settings app and the editor of screenshots, or `null` to leave them and GTK out.";
     };
 
     arguments = lib.mkOption {

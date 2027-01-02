@@ -1,0 +1,205 @@
+/* After the style of the settings app. */
+
+window.editor {
+  --board: #d9d9db;
+  --bar: #fafafa;
+}
+
+@media (prefers-color-scheme: dark) {
+  window.editor {
+    --board: #161617;
+    --bar: #333334;
+  }
+}
+
+.board {
+  background-color: var(--board);
+}
+
+.tools {
+  min-height: 48px;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--line);
+  background-color: var(--window);
+}
+
+.tools separator,
+.options separator {
+  min-width: 1px;
+  margin: 7px 4px;
+}
+
+button.tool,
+.more > button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  color: var(--text);
+  background: none;
+  box-shadow: none;
+  transition: background-color 100ms ease-out;
+}
+
+button.tool:hover,
+.more > button:hover,
+.more > button:checked {
+  background-color: var(--segment-hover);
+}
+
+button.tool:checked {
+  color: #0b3b35;
+  background-color: var(--accent);
+}
+
+button.tool:disabled {
+  color: var(--secondary);
+  opacity: 0.5;
+}
+
+button.directed:dir(rtl) icon {
+  transform: scaleX(-1);
+}
+
+button.action {
+  min-height: 30px;
+  min-width: 14px;
+  padding: 0 10px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--segment);
+  box-shadow: none;
+}
+
+button.action:hover {
+  background: var(--segment-hover);
+}
+
+button.action.main,
+button.chip.main {
+  border-color: transparent;
+  color: #0b3b35;
+  background: var(--accent);
+}
+
+button.action.main:hover,
+button.chip.main:hover {
+  background: color-mix(in srgb, var(--accent) 88%, white);
+}
+
+button.action:disabled,
+button.chip:disabled {
+  opacity: 0.5;
+}
+
+canvas {
+  outline: none;
+}
+
+/* Only for the keyboard. */
+canvas:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  outline-offset: -2px;
+}
+
+.options {
+  min-height: 34px;
+  margin: 0 12px 14px;
+  padding: 3px 8px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background-color: var(--bar);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 22%);
+}
+
+.hint {
+  padding: 0 4px;
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+.numbers {
+  font-feature-settings: "tnum";
+}
+
+button.swatch {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+}
+
+button.swatch:hover {
+  background: var(--segment-hover);
+}
+
+button.swatch:checked {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.dot {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--card-border);
+}
+
+.own-color > button {
+  min-width: 26px;
+  min-height: 18px;
+  margin: 0 4px;
+  padding: 2px;
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  background: none;
+  box-shadow: none;
+}
+
+.own-color colorswatch {
+  min-width: 22px;
+  min-height: 14px;
+  border-radius: 5px;
+}
+
+button.zoom {
+  min-height: 24px;
+  margin: 12px;
+  padding: 0 9px;
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  font-size: 12px;
+  font-feature-settings: "tnum";
+  color: var(--text);
+  background: var(--bar);
+  box-shadow: none;
+}
+
+.toast {
+  margin-top: 14px;
+  padding: 7px 14px;
+  border-radius: 16px;
+  font-weight: 500;
+  color: #ffffff;
+  background-color: rgb(20 20 20 / 88%);
+}
+
+.writing > contents {
+  padding: 8px;
+}
+
+.writing textview {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 14px;
+  color: var(--text);
+  background-color: var(--segment);
+}
+
+.writing textview > text {
+  background: none;
+}
