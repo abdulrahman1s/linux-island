@@ -218,6 +218,8 @@ struct Analyzer {
     turns: Vec<(f32, f32)>,
     re: Vec<f32>,
     im: Vec<f32>,
+    /// Of each band lately, in dB.
+    loudest: [f32; BANDS],
 }
 
 impl Analyzer {
@@ -233,6 +235,7 @@ impl Analyzer {
                 .collect(),
             re: vec![0.; WINDOW],
             im: vec![0.; WINDOW],
+            loudest: [f32::NEG_INFINITY; BANDS],
         }
     }
 
@@ -255,7 +258,9 @@ impl Analyzer {
             let sum: f32 = bins
                 .map(|i| self.re[i] * self.re[i] + self.im[i] * self.im[i])
                 .sum();
-            level((sum * self.scale).sqrt(), band)
+            // The lowest one of the five is two of the six.
+            let band = band + usize::from(n < five && band > 0);
+            height(10. * (sum * self.scale).log10(), &mut self.loudest[n], band)
         })
     }
 
@@ -279,24 +284,17 @@ impl Analyzer {
     }
 }
 
-/// From the effective value of a band, where 1 is 0 dB, to the height of its bar.
-fn level(amplitude: f32, band: usize) -> f64 {
-    /// -55 dB and -49 dB.
-    const SILENT: f32 = 0.001_778_279_4;
-    const HEARD: f32 = 0.003_548_134;
-    let mut a = amplitude.min(1.);
-    if a <= SILENT {
-        return 0.;
-    }
-    if a < HEARD {
-        let t = (a - SILENT) / (HEARD - SILENT);
-        a *= t * t * (3. - 2. * t);
-    }
-    let a = (a * 0.65).powf(0.65);
-    let x = a * (1. - 0.15 * band as f32);
-    let curve = 3.840_823 - 8.182_433 * x + 7.772_333 * x.powi(2) - 2.430_722 * x.powi(3)
-        + 1.25 * x.powi(4);
-    f64::from((a * curve).clamp(0., 1.))
+/// How tall a bar is that is so loud, in dB. It is as tall as it can be at what was the loudest
+/// lately, so quiet music moves as much as loud music, and high tones as much as low ones.
+fn height(loud: f32, loudest: &mut f32, band: usize) -> f64 {
+    /// Of the six: what is always quieter than this is a low bar.
+    const QUIET: [f32; 6] = [-42., -42., -42., -48., -55., -60.];
+    /// From the lowest bar to the tallest. Low tones change less.
+    const SPAN: [f32; 6] = [9., 9., 10., 12., 15., 15.];
+    /// 3 dB in a second.
+    const FORGETS: f32 = 3. * STEP as f32 / RATE as f32;
+    *loudest = (*loudest - FORGETS).max(loud).max(QUIET[band]);
+    f64::from((1. - (*loudest - loud) / SPAN[band]).clamp(0., 1.))
 }
 
 #[cfg(test)]
@@ -318,8 +316,7 @@ mod tests {
         assert_eq!(a.levels(&[0.; WINDOW]), [0.; BANDS]);
         for (band, hertz) in [95., 330., 1000., 3000., 7000.].into_iter().enumerate() {
             let levels = a.levels(&tone(hertz, 0.5, RATE, WINDOW));
-            let want = level(0.5 / 2f32.sqrt(), band);
-            assert!((levels[band] - want).abs() < 0.01, "{band}: {levels:?}");
+            assert!(levels[band] > 0.99, "{band}: {levels:?}");
             for (other, l) in levels[..5].iter().enumerate() {
                 assert!(other == band || *l < 0.1, "{band}: {levels:?}");
             }
@@ -336,12 +333,21 @@ mod tests {
     }
 
     #[test]
-    fn levels_grow_from_silence_to_full() {
-        for band in 0..5 {
-            assert_eq!(level(0.001_77, band), 0.);
-            assert!(level(0.0019, band) < 0.02);
-            assert!((0.05..0.2).contains(&level(0.0036, band)));
-            assert!(level(1., band) > 0.8 && level(9., band) <= 1.);
+    fn quiet_music_moves_as_much_as_loud_music() {
+        for band in 0..6 {
+            let mut loudest = f32::NEG_INFINITY;
+            assert_eq!(height(f32::NEG_INFINITY, &mut loudest, band), 0.);
+            assert!(height(-90., &mut loudest, band) < 0.01);
+            for loud in [-6., -36.] {
+                // It gets used to what is quieter now.
+                for _ in 0..220 {
+                    height(loud, &mut loudest, band);
+                }
+                assert!(height(loud, &mut loudest, band) > 0.95, "{band} {loud}");
+                let less = height(loud - 6., &mut loudest, band);
+                assert!((0.2..0.7).contains(&less), "{band} {loud}: {less}");
+                assert_eq!(height(loud - 30., &mut loudest, band), 0.);
+            }
         }
     }
 
@@ -356,7 +362,8 @@ mod tests {
         server.add("two channels=8", eight);
         server.call(&Call::SetDefaultSink(c"one".into()));
         let file = server.folder().join("tone.wav");
-        wave(&file, &tone(330., 0.5, 48_000, 48_000 * 20));
+        // Anything louder would be as tall as it can be, also if it got quieter on the way.
+        wave(&file, &tone(330., 0.01, 48_000, 48_000 * 20));
         let mut player = server.play(&file);
 
         let (sender, got) = channel();
