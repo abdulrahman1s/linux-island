@@ -34,6 +34,8 @@ const WINDOW: usize = 2048;
 /// 20 times a second. A bar takes 0.08 s to its new height.
 const STEP: usize = 1200;
 const SAMPLE: usize = size_of::<f32>();
+/// Left and right.
+const FRAME: usize = 2 * SAMPLE;
 
 #[derive(Default)]
 struct Shared {
@@ -150,14 +152,16 @@ fn listen(
     link.send(&Call::CreateRecordStream(RecordStreamParams {
         sample_spec: SampleSpec {
             format: SampleFormat::Float32Le,
-            channels: 1,
+            // Not one: the server would take the mean of all, and the speakers of some Macs have
+            // eight, of which music uses two. That was too quiet to be seen.
+            channels: 2,
             sample_rate: RATE,
         },
-        channel_map: ChannelMap::mono(),
+        channel_map: ChannelMap::stereo(),
         // Follows the default output.
         source_name: Some(c"@DEFAULT_MONITOR@".into()),
         buffer_attr: BufferAttr {
-            fragment_size: (STEP * SAMPLE) as u32,
+            fragment_size: (STEP * FRAME) as u32,
             ..BufferAttr::default()
         },
         flags: StreamFlags {
@@ -187,8 +191,11 @@ fn listen(
             _ => continue,
         }
         *heard = true;
-        let (new, _) = link.data().as_chunks::<SAMPLE>();
-        samples.extend(new.iter().map(|b| f32::from_le_bytes(*b)));
+        let (new, _) = link.data().as_chunks::<FRAME>();
+        samples.extend(new.iter().map(|frame| {
+            let (sides, _) = frame.as_chunks::<SAMPLE>();
+            sides.iter().map(|b| f32::from_le_bytes(*b)).sum::<f32>() / 2.
+        }));
         if samples.len() < WINDOW {
             continue;
         }
@@ -344,7 +351,9 @@ mod tests {
             return;
         };
         server.add("one", "device.description=One");
-        server.add("two", "device.description=Two");
+        // As the speakers of a MacBook Pro.
+        let eight = "device.description=Two";
+        server.add("two channels=8", eight);
         server.call(&Call::SetDefaultSink(c"one".into()));
         let file = server.folder().join("tone.wav");
         wave(&file, &tone(330., 0.5, 48_000, 48_000 * 20));
@@ -360,7 +369,7 @@ mod tests {
         let loud = |l: &Levels| l[1] > 0.5 && l[0] < 0.2 && l[2] < 0.2;
         handle.listen(true);
         let hear = || wait_for(|| got.try_iter().find(loud));
-        hear();
+        let height = hear()[1];
         assert_eq!(streams(&server), 1);
 
         let (own, others, begin) = (cpu(std::process::id()), server.cpu(), Instant::now());
@@ -376,7 +385,8 @@ mod tests {
         server.call(&Call::SetDefaultSink(c"two".into()));
         thread::sleep(Duration::from_millis(500));
         got.try_iter().count();
-        hear();
+        let other = hear()[1];
+        assert!((other - height).abs() < 0.1, "{height} and then {other}");
         // Off and on again at once.
         handle.listen(false);
         handle.listen(true);
@@ -407,16 +417,21 @@ mod tests {
     }
 
     fn wave(file: &Path, samples: &[f32]) {
-        let size = (samples.len() * 2) as u32;
+        // Left and right.
+        let size = (samples.len() * 4) as u32;
         let mut b = b"RIFF".to_vec();
         b.extend((36 + size).to_le_bytes());
-        b.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        b.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
         b.extend(48_000_u32.to_le_bytes());
-        b.extend(96_000_u32.to_le_bytes());
-        b.extend(b"\x02\0\x10\0data");
+        b.extend(192_000_u32.to_le_bytes());
+        b.extend(b"\x04\0\x10\0data");
         b.extend(size.to_le_bytes());
         for s in samples {
-            b.extend(((s * 32767.) as i16).to_le_bytes());
+            b.extend(
+                [(s * 32767.) as i16; 2]
+                    .map(i16::to_le_bytes)
+                    .as_flattened(),
+            );
         }
         std::fs::write(file, b).unwrap();
     }
