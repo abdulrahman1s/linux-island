@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 
 case ${1:-} in
   island) program=linux-island source=. licenses=(assets/Skia-LICENSE.txt assets/icons/*-LICENSE.txt) ;;
-  settings) program=linux-island-settings source=settings licenses=(assets/icons/*-LICENSE.txt) ;;
+  settings) program=linux-island-settings source=settings licenses=(assets/map/MAP-LICENSE.txt assets/icons/*-LICENSE.txt) ;;
   *) echo "pack.sh island|settings" >&2; exit 2 ;;
 esac
 target=$(rustc --print host-tuple)

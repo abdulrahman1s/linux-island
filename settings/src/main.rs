@@ -14,7 +14,10 @@ mod i18n;
 mod icon;
 mod intro;
 mod look;
+mod map;
 mod pages;
+mod picker;
+mod places;
 mod preview;
 mod rows;
 mod setup;
@@ -37,6 +40,8 @@ struct Options {
     dark: Option<bool>,
     screenshot: Option<PathBuf>,
     size: (i32, i32),
+    /// Opens the map for this setting.
+    place: Option<&'static str>,
 }
 
 fn options() -> Result<Option<Options>> {
@@ -46,6 +51,7 @@ fn options() -> Result<Option<Options>> {
         dark: None,
         screenshot: None,
         size: window::SIZE,
+        place: None,
     };
     let args: Vec<_> = std::env::args().skip(1).collect();
     // First of all, as the other options can have something to say.
@@ -75,6 +81,13 @@ fn options() -> Result<Option<Options>> {
             "--page" => value()
                 .filter(|name| pages::all().any(|p| p.name == *name))
                 .map(|name| options.page = name),
+            "--place" => value()
+                .and_then(|name| match name.as_str() {
+                    "prayer" => Some("prayer_place"),
+                    "weather" => Some("weather_place"),
+                    _ => None,
+                })
+                .map(|name| options.place = Some(name)),
             "--theme" => value()
                 .and_then(|name| ["light", "dark"].iter().position(|n| *n == name))
                 .map(|place| options.dark = Some(place == 1)),
@@ -130,6 +143,18 @@ fn main() -> Result<glib::ExitCode> {
             eprintln!("{error:#}");
         }
         window.present();
+        if let Some(name) = options.place {
+            // Only when the window is there, or the compositor puts the map behind it.
+            let store = store.clone();
+            glib::spawn_future_local(glib::clone!(
+                #[weak]
+                window,
+                async move {
+                    glib::timeout_future(Duration::from_millis(150)).await;
+                    picker::open(Some(window.upcast_ref()), &store, name);
+                }
+            ));
+        }
         if let Some(file) = options.screenshot.clone() {
             glib::spawn_future_local(async move {
                 // Until everything is in its place.

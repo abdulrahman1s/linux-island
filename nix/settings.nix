@@ -46,7 +46,7 @@ callPackage ./libraries.nix { folder = "settings"; } {
     install -Dm644 data/*.desktop -t $out/share/applications
     install -Dm644 data/*.svg -t $out/share/icons/hicolor/scalable/apps
     install -Dm644 -t $out/share/licenses/linux-island-settings \
-      ../assets/sounds/AZAN-LICENSE.txt ../assets/fonts/Inter-LICENSE.txt ../assets/icons/*-LICENSE.txt
+      ../assets/sounds/AZAN-LICENSE.txt ../assets/map/MAP-LICENSE.txt ../assets/fonts/Inter-LICENSE.txt ../assets/icons/*-LICENSE.txt
   '';
 
   meta = {

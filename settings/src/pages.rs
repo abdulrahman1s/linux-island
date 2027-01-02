@@ -400,7 +400,7 @@ fn calendar(store: &Rc<Store>) -> gtk::Box {
         .only_if(|c| c.notify_when_time_to_leave);
 
     let card = page.section("section-weather").info("info-weather");
-    card.text("weather_place", "30.04, 31.24");
+    card.place("weather_place");
     words(&card, "weather_provider", "choice").info("info-weather-provider");
     card.text("google_weather_key_file", "/run/secrets/google-weather")
         .info("info-google-weather-key-file")
@@ -597,8 +597,7 @@ fn prayer(store: &Rc<Store>) -> gtk::Box {
     }
 
     let card = page.section("section-prayer-times");
-    card.text("prayer_place", "30.04, 31.24")
-        .info("info-prayer-place");
+    card.place("prayer_place").info("info-prayer-place");
     words(&card, "prayer_method", "method").info("info-prayer-method");
     words(&card, "prayer_asr", "choice-asr").info("info-prayer-asr");
     page.column

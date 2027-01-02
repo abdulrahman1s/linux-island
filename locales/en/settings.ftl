@@ -20,6 +20,7 @@ settings-help =
     Usage: linux-island-settings [OPTIONS]
 
       --page NAME          Open this page: { $pages }
+      --place prayer|weather  Open the map for this place
       --introduction       Show the introduction
       --language CODE      Use this language
       --theme light|dark   Do not follow the system
@@ -282,6 +283,23 @@ choice-notifications-mirror = Beside another program
 choice-notifications-server = Only the island
 choice-asr-standard = Standard
 choice-asr-hanafi = Hanafi
+
+# The map to choose a place
+place-open = Choose on a map
+place-title = Choose a Place
+place-search = Search for a city
+place-results = Cities that were found
+place-not-found = No city with this name. Click on the map instead.
+place-map = Map. Arrow keys move it, plus and minus change its size, Space chooses the middle.
+place-none = No place yet
+place-hint = Click on the map or search for a city
+place-nowhere = Far from any city
+place-nearer = Closer
+place-further = Further away
+place-of-weather = Same as weather
+place-of-prayer = Same as prayer times
+place-cancel = Cancel
+place-choose = Choose
 
 # Recordings of the call to prayer
 azan-medina = Medina

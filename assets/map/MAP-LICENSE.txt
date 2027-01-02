@@ -1,0 +1,13 @@
+What is in the map of the settings app has licenses of its own. make.py made it from these.
+
+map.bin, countries.tsv
+  Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com.
+  Public domain: https://www.naturalearthdata.com/about/terms-of-use/
+  The Arabic names of the countries are from Wikidata, CC0.
+  The lines are simpler than they were. The borders are those of Natural Earth, which shows who
+  controls a place and not who should.
+
+cities.tsv
+  Cities with more than 15000 people, and their Arabic names, by GeoNames: https://www.geonames.org/
+  Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+  Parts of cities were left out, and some Arabic names were made shorter.

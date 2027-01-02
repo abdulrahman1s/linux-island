@@ -20,6 +20,7 @@ settings-help =
     الاستخدام: linux-island-settings [OPTIONS]
 
       --page NAME          افتح هذه الصفحة: { $pages }
+      --place prayer|weather  افتح الخريطة لهذا المكان
       --introduction       اعرض المقدمة
       --language CODE      استخدم هذه اللغة
       --theme light|dark   لا تتبع مظهر النظام
@@ -282,6 +283,23 @@ choice-notifications-mirror = بجانب برنامج آخر
 choice-notifications-server = الجزيرة فقط
 choice-asr-standard = القياسي
 choice-asr-hanafi = الحنفي
+
+# الخريطة لاختيار مكان
+place-open = الاختيار من الخريطة
+place-title = اختيار مكان
+place-search = ابحث عن مدينة
+place-results = المدن المطابقة
+place-not-found = لا توجد مدينة بهذا الاسم. انقر على الخريطة بدلًا من ذلك.
+place-map = خريطة. تحركها مفاتيح الأسهم، ويغيّر زائد وناقص حجمها، وتختار المسافة ما في وسطها.
+place-none = لم يُحدد مكان بعد
+place-hint = انقر على الخريطة أو ابحث عن مدينة
+place-nowhere = بعيد عن أي مدينة
+place-nearer = تقريب
+place-further = إبعاد
+place-of-weather = مثل مكان الطقس
+place-of-prayer = مثل مواقيت الصلاة
+place-cancel = إلغاء
+place-choose = اختيار
 
 # تسجيلات الأذان
 azan-medina = المدينة المنورة

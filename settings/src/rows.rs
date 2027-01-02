@@ -3,6 +3,7 @@
 use crate::{
     config::{Config, Setting, Stored},
     icon::Icon,
+    picker, places,
     store::Store,
     tr,
 };
@@ -16,7 +17,7 @@ use std::{
 pub type Condition = fn(&Config) -> bool;
 
 /// The text of a setting is found by its name.
-fn title_of(name: &str) -> String {
+pub fn title_of(name: &str) -> String {
     tr!(&format!("set-{}", name.replace('_', "-")))
 }
 
@@ -415,13 +416,42 @@ impl Section {
 
     /// A text, which counts when it is finished.
     pub fn text(&self, name: &'static str, example: &str) -> Row {
+        self.simple(&title_of(name), &self.entry(name, example, 24), self.on)
+    }
+
+    /// Degrees, what is there, and a button for the map.
+    pub fn place(&self, name: &'static str) -> Row {
+        let city = label("", "secondary");
+        city.set_wrap(false);
+        city.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let control = row_box(6);
+        control.append(&city);
+        control.append(&self.entry(name, "30.04, 31.24", 15));
+        control.append(&picker::button(&self.store, name));
+        self.store.follow(move |store| {
+            let place = store.value(name).as_str().and_then(|p| p.parse().ok());
+            // There is no space for the country.
+            let short = place.and_then(places::nearest).map(places::City::name);
+            let text = place.map(picker::describe).unwrap_or_default();
+            city.set_text(short.unwrap_or(&text));
+            city.set_tooltip_text(Some(&*text).filter(|t| !t.is_empty()));
+            city.set_visible(place.is_some());
+        });
+        self.simple(&title_of(name), &control, self.on)
+    }
+
+    fn entry(&self, name: &'static str, example: &str, width: i32) -> gtk::Entry {
         let entry = gtk::Entry::builder()
             .valign(gtk::Align::Center)
             .placeholder_text(example)
-            .width_chars(24)
+            .width_chars(width)
             .build();
         // Numbers, programs and paths, in every language.
         entry.set_direction(gtk::TextDirection::Ltr);
+        // The text inside has a direction of its own, which decides the order of numbers.
+        if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
+            text.set_direction(gtk::TextDirection::Ltr);
+        }
         name_it(&entry, &title_of(name));
         let save = glib::clone!(
             #[strong(rename_to = store)]
@@ -454,7 +484,7 @@ impl Section {
                 }
             }
         ));
-        self.simple(&title_of(name), &entry, self.on)
+        entry
     }
 
     /// A file with a sound: its name, and a button to choose another one.

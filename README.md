@@ -249,6 +249,7 @@ network, has to offer them its source under the same license.
 The programs contain work of others, whose licenses come with them:
 
 - [Inter](https://rsms.me/inter/), SIL Open Font License 1.1
+- the map of the settings: [Natural Earth and GeoNames](assets/map/MAP-LICENSE.txt), public domain and CC BY 4.0
 - recordings of the azan, [Creative Commons and public domain](assets/sounds/AZAN-LICENSE.txt)
 - [Phosphor](https://phosphoricons.com) and [Tabler](https://tabler.io/icons) icons, MIT
 - [Skia](https://skia.org), BSD 3-Clause

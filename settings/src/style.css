@@ -757,3 +757,119 @@ window:backdrop .gesture icon { animation: none; }
   color: var(--text);
   background: color-mix(in srgb, var(--accent) 30%, transparent);
 }
+
+/* ---- Map ---- */
+
+button.square {
+  min-width: 26px;
+  min-height: 24px;
+  padding: 0;
+  border: 1px solid var(--card-border);
+  border-radius: 8px;
+  color: var(--text);
+  background: var(--segment);
+  box-shadow: none;
+}
+
+button.square:hover {
+  background: var(--segment-hover);
+}
+
+.place-heading {
+  min-height: 40px;
+  padding-top: 4px;
+}
+
+.place-top {
+  padding: 2px 14px 12px;
+}
+
+.place-top > entry {
+  min-height: 30px;
+  border-radius: 9px;
+}
+
+.place-window button {
+  min-height: 28px;
+  padding: 0 13px;
+  border: 1px solid var(--card-border);
+  border-radius: 9px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--segment);
+  box-shadow: none;
+}
+
+.place-window button:hover {
+  background: var(--segment-hover);
+}
+
+.place-window button.suggested {
+  border-color: transparent;
+  color: #06302b;
+  background: var(--accent);
+}
+
+.place-window button.suggested:disabled {
+  opacity: 0.45;
+}
+
+map {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+map:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.zoom {
+  margin: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--card-border);
+  background-color: var(--popover);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 20%);
+}
+
+.zoom > button {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.found {
+  margin: 6px 14px;
+  padding: 4px;
+  border: 1px solid var(--card-border);
+  border-radius: 11px;
+  color: var(--text);
+  background-color: var(--popover);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 22%);
+}
+
+.found > row {
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  color: var(--text);
+  background: none;
+}
+
+.found > row:hover {
+  background-color: var(--segment);
+}
+
+.found > row:selected {
+  background-color: var(--segment-hover);
+}
+
+.place-bottom {
+  padding: 11px 14px;
+}
+
+.place-name {
+  font-weight: 600;
+}
